@@ -47,8 +47,14 @@ jobs:
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/feat/ts-launcher' }}
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # No setup-android step: GitHub's ubuntu-latest image already ships the Android SDK in
+      # ANDROID_HOME. android-actions/setup-android@v3 asks sdkmanager for the "tools" package,
+      # which no longer exists ("Failed to find package 'tools'"), and fails the job. Gradle
+      # downloads compileSdk 36 and the build-tools it needs by itself.
+      - name: Show Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME" || true
 
       # build.gradle.kts reads local/signing.properties; without it the release build falls back
       # to the debug key. The r0adkll action signs afterwards, so the Gradle-signed APK is replaced.
