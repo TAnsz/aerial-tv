@@ -66,6 +66,21 @@ jobs:
           find app/build/outputs/apk -name '*.apk' -exec cp {} unsigned-apk/ \;
           ls -la unsigned-apk/
 
+      # The action hard-codes build-tools 29.0.3, which the runner image no longer carries
+      # ("Couldnt find the Android build tools @ .../build-tools/29.0.3"). BUILD_TOOLS_VERSION
+      # overrides it; pick whatever the image has, and install one if it has none.
+      - name: Pick build-tools version
+        id: bt
+        run: |
+          VER=$(ls "$ANDROID_HOME/build-tools" 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$VER" ]; then
+            echo "no build-tools on the image, installing 34.0.0"
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;34.0.0' >/dev/null
+            VER=34.0.0
+          fi
+          echo "build-tools: $VER"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
       - name: Sign APK
         id: sign
         if: ${{ env.ANDROID_SIGNING_KEY != '' }}
@@ -82,13 +97,14 @@ jobs:
           ANDROID_ALIAS: ${{ secrets.ANDROID_ALIAS }}
           ANDROID_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          BUILD_TOOLS_VERSION: ${{ steps.bt.outputs.version }}
 
       - name: Verify signature
         if: ${{ steps.sign.outputs.signedReleaseFile != '' }}
         run: |
           SIGNED="${{ steps.sign.outputs.signedReleaseFile }}"
           echo "signed: $SIGNED"
-          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "$SIGNED" | head -20
+          "$ANDROID_HOME/build-tools/${{ steps.bt.outputs.version }}/apksigner" verify --print-certs "$SIGNED" | head -20
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
