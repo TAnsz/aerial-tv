@@ -15,7 +15,10 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.orchard.tv"
+        // Xiaomi's firmware only hands Home to a package name on its own list; com.ts.launcher is
+        // the one Redmi/Xiaomi HyperOS TV sets accept (aerial-tv issue #901). The code namespace
+        // stays app.orchard.tv, so every class, resource and preference path is unchanged.
+        applicationId = "com.ts.launcher"
         // Android 5.0. Compose 1.10 and later need 6.0, so the Compose BOM below stays on 1.9.
         minSdk = 21
         targetSdk = 34
