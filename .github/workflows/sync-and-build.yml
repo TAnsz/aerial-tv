@@ -1,15 +1,18 @@
 name: Sync upstream and build (com.ts.launcher)
 
-# Brings pengchujin/aerial-tv's main into this fork's com.ts.launcher branch, applies the
-# accountType fix that a renamed applicationId needs, and builds + signs the APK.
+# Brings pengchujin/aerial-tv's main into this fork's com.ts.launcher branch, applies the fixes a
+# renamed applicationId needs, builds + signs the APK, and publishes it as a GitHub release so
+# Aerial's own "new version" button can find it.
 #
-# Why the fix: RevivalSync.kt registers a sync account of type context.packageName
-# (com.ts.launcher here), but res/xml/revival_account.xml declares accountType="app.orchard.tv".
-# The AccountManagerService refuses the mismatch, ConfigReceiver throws
-# SecurityException "cannot explicitly add accounts of type", and every ADB option
-# (keep_adb, own_screensaver, ...) is lost on restart.
+# Fix 1 — accountType. RevivalSync.kt registers its sync account under context.packageName
+# (com.ts.launcher here), but res/xml/revival_account.xml declared accountType="app.orchard.tv".
+# AccountManagerService refuses the mismatch, ConfigReceiver throws SecurityException
+# "cannot explicitly add accounts of type", and every ADB option (keep_adb, own_screensaver, ...)
+# is lost on restart.
 #
-# The APK is signed with the repository secrets, so it updates an installed copy in place.
+# Fix 2 — update endpoints. Updates.kt pointed VERSION_URL and the APK download at
+# aerial.qust.me, which serves app.orchard.tv; verify() rejects that package name, so in-app
+# updates could never succeed. Version and APK now come from this fork's releases.
 
 on:
   workflow_dispatch:
@@ -23,6 +26,10 @@ on:
         description: Skip the upstream merge (build the branch as it is)
         type: boolean
         default: false
+      publish:
+        description: Publish a GitHub release (needed for in-app updates)
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -33,7 +40,7 @@ concurrency:
 
 jobs:
   build:
-    name: merge upstream, fix accountType, assemble release
+    name: merge upstream, apply fixes, assemble release
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -54,42 +61,46 @@ jobs:
           git fetch upstream main --no-tags
           echo "upstream main: $(git rev-parse upstream/main)"
           echo "branch head:   $(git rev-parse HEAD)"
-          echo "--- behind upstream by ---"
-          git rev-list --count HEAD..upstream/main || true
+          echo "behind upstream by: $(git rev-list --count HEAD..upstream/main || echo 0)"
           if git merge-base --is-ancestor upstream/main HEAD; then
             echo "already up to date with upstream"
           else
             git merge --no-edit -m "merge: upstream main ($(git rev-parse --short upstream/main)) into com.ts.launcher build" upstream/main
           fi
 
-      - name: Fix revival_account accountType
+      - name: Apply fork fixes
         run: |
-          F=app/src/main/res/xml/revival_account.xml
           APP_ID=$(grep -oP 'applicationId\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1)
           echo "applicationId: $APP_ID"
-          if [ -z "$APP_ID" ]; then echo "could not read applicationId"; exit 1; fi
-          CUR=$(grep -oP 'android:accountType="\K[^"]+' "$F")
-          echo "accountType before: $CUR"
-          sed -i "s|android:accountType=\"[^\"]*\"|android:accountType=\"$APP_ID\"|" "$F"
-          echo "accountType after:  $(grep -oP 'android:accountType=\"\K[^"]+' "$F")"
-          grep -q "android:accountType=\"$APP_ID\"" "$F" || { echo "replacement failed"; exit 1; }
+          [ -n "$APP_ID" ] || { echo "could not read applicationId"; exit 1; }
 
-      - name: Commit the fix
+          F=app/src/main/res/xml/revival_account.xml
+          echo "accountType before: $(grep -oP 'android:accountType="\K[^"]+' "$F")"
+          sed -i "s|android:accountType=\"[^\"]*\"|android:accountType=\"$APP_ID\"|" "$F"
+          grep -q "android:accountType=\"$APP_ID\"" "$F" || { echo "accountType replacement failed"; exit 1; }
+          echo "accountType after:  $(grep -oP 'android:accountType="\K[^"]+' "$F")"
+
+          python3 tools/fork-fixes/point-updates-at-fork.py
+
+      - name: Commit the fixes
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add app/src/main/res/xml/revival_account.xml
+          git add -A app/src/main/res/xml/revival_account.xml app/src/main/java/app/orchard/tv/update/Updates.kt
           if git diff --cached --quiet; then
-            echo "accountType already correct, nothing to commit"
+            echo "no changes to commit"
           else
             git commit -F - <<'MSG'
-          fix: accountType follows applicationId (com.ts.launcher)
+          fix: accountType follows applicationId, updates come from this fork
 
-          RevivalSync registers its sync account under context.packageName, which is
-          com.ts.launcher in this build, while res/xml/revival_account.xml declared
-          app.orchard.tv. AccountManagerService rejects the mismatch, ConfigReceiver
-          throws SecurityException and the ADB options set through it (keep_adb,
-          own_screensaver) never persist. See aerial-tv issue #901.
+          accountType: RevivalSync registers its sync account under context.packageName, which is
+          com.ts.launcher here, while res/xml/revival_account.xml declared app.orchard.tv.
+          AccountManagerService rejects the mismatch, ConfigReceiver throws SecurityException and
+          the ADB options set through it (keep_adb, own_screensaver) never persist.
+
+          updates: VERSION_URL and the APK download pointed at aerial.qust.me, which serves
+          app.orchard.tv; verify() rejects that package name, so in-app updates could never
+          succeed. Both now come from this fork's releases. See aerial-tv issue #901.
           MSG
             git push origin HEAD:${{ github.ref_name }}
           fi
@@ -103,11 +114,6 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Show Android SDK
-        run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          ls "$ANDROID_HOME" || true
-
       - name: Build APK
         run: |
           VARIANT="${{ inputs.variant || 'standard' }}"
@@ -115,6 +121,15 @@ jobs:
           mkdir -p unsigned-apk
           find app/build/outputs/apk -name '*.apk' -exec cp {} unsigned-apk/ \;
           ls -la unsigned-apk/
+
+      - name: Read version
+        id: ver
+        run: |
+          V=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n1)
+          echo "version: $V"
+          [ -n "$V" ] || { echo "could not read versionName"; exit 1; }
+          echo "name=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
 
       - name: Pick build-tools version
         id: bt
@@ -151,12 +166,43 @@ jobs:
           echo "signed: $SIGNED"
           "$ANDROID_HOME/build-tools/${{ steps.bt.outputs.version }}/apksigner" verify --print-certs "$SIGNED" | head -20
 
+      # Aerial downloads "<fork>/releases/latest/download/aerial-<flavor>.apk", so the asset must
+      # carry exactly that name for the in-app update to find it.
+      - name: Name the release asset
+        run: |
+          SIGNED="${{ steps.sign.outputs.signedReleaseFile }}"
+          VARIANT="${{ inputs.variant || 'standard' }}"
+          mkdir -p release
+          cp "$SIGNED" "release/aerial-${VARIANT}.apk"
+          ls -la release/
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: aerial-ts-launcher-${{ inputs.variant || 'standard' }}
           path: |
-            ${{ steps.sign.outputs.signedReleaseFile }}
+            release/*.apk
             unsigned-apk/*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish release
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.ver.outputs.tag }}"
+          VARIANT="${{ inputs.variant || 'standard' }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG exists; uploading the asset over it"
+            gh release upload "$TAG" "release/aerial-${VARIANT}.apk" --clobber
+          else
+            gh release create "$TAG" "release/aerial-${VARIANT}.apk" \
+              --title "Aerial ${{ steps.ver.outputs.name }} (com.ts.launcher)" \
+              --notes "Aerial ${{ steps.ver.outputs.name }} built for the Xiaomi com.ts.launcher fork (aerial-tv issue #901). Synced from upstream $(git rev-parse --short HEAD).
+
+          Signed with the same key as the copy already installed, so it updates in place.
+
+          In-app updates read this release: Aerial checks \`$TAG\` here and downloads \`aerial-${VARIANT}.apk\`."
+          fi
+          gh release view "$TAG" --json tagName,url,assets --jq '.tagName, .url, (.assets[]|.name)'
