@@ -50,7 +50,11 @@ import java.util.Locale
 object Updates {
     private const val TAG = "AerialUpdates"
     private const val PREFS = "updates"
-    private const val VERSION_URL = "https://aerial.qust.me/download/version.txt"
+    // This build is the com.ts.launcher fork of Aerial (aerial-tv issue #901), and its APKs are
+    // not the ones aerial.qust.me serves: that copy is app.orchard.tv, which verify() below
+    // rejects outright. Version and APK come from this fork's releases; the release notes stay
+    // the upstream ones, so Control Center still explains what a version brought.
+    private const val VERSION_URL = "https://api.github.com/repos/TAnsz/aerial-tv/releases/latest"
     private const val NOTES_URL = "https://aerial.qust.me/download/notes.json"
 
     /**
@@ -173,13 +177,26 @@ object Updates {
     private fun read(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
         LegacyUpdateTls.configure(appContext, c)
+        // GitHub answers 403 to a request with no User-Agent.
+        c.setRequestProperty("User-Agent", "Aerial")
+        c.setRequestProperty("Accept", "application/vnd.github+json")
         c.connectTimeout = 8_000
         c.readTimeout = 10_000
-        return try {
+        val body = try {
             c.inputStream.use { it.readBytes().decodeToString() }
         } finally {
             c.disconnect()
         }
+        // The release JSON carries the version as tag_name ("v2.24"); the checker wants "2.24".
+        // version.txt from the old endpoint was already plain, so both shapes are accepted.
+        return if (body.trimStart().startsWith("{")) versionFromRelease(body) else body
+    }
+
+    /** The version in a GitHub release JSON, or a parse failure the checker retries on. */
+    private fun versionFromRelease(json: String): String {
+        val tag = runCatching { org.json.JSONObject(json).optString("tag_name") }.getOrNull().orEmpty()
+        if (tag.isBlank()) error("no tag_name in the release")
+        return tag.removePrefix("v").trim()
     }
 
     // ---- Installing the new version from Control Center ----
@@ -598,9 +615,12 @@ object Updates {
             return verify(context, file)
         }
         val name = "aerial-${BuildConfig.FLAVOR}.apk"
+        // This fork's release first: it is the only one whose applicationId is com.ts.launcher.
+        // aerial.qust.me serves app.orchard.tv, which verify() rejects; kept last so a build made
+        // before this fork existed still reports something useful in the log.
         val sources = listOf(
+            "https://github.com/TAnsz/aerial-tv/releases/latest/download/$name",
             "https://aerial.qust.me/download/$name",
-            "https://github.com/pengchujin/aerial-tv/releases/latest/download/$name",
         )
         for (url in sources) {
             val ok = runCatching { download(url, file) }
