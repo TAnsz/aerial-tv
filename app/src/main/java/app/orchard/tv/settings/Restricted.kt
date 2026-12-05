@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.edit
+import app.orchard.tv.system.DiagLog
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -86,6 +87,14 @@ object KidsTime {
     /** "7:05" for a minute of the day. */
     fun clock(minute: Int) = "%d:%02d".format(minute / 60, minute % 60)
 
+    /**
+     * Whether [today] ("2026-11-28") starts a new day after [stored], the day the usage counts for.
+     * A day before it is the clock behind, not a new day: many TVs have no clock of their own and
+     * start at a date from the past until the network sets the time, so a power cut used to wipe
+     * the day's minutes and a break, and the limits were gone once the right date came back (#1826).
+     */
+    fun isNewDay(stored: String, today: String): Boolean = stored.isEmpty() || today > stored
+
     fun limitMinutes(rules: RestrictedRules, day: LocalDate): Int =
         if (day.dayOfWeek == DayOfWeek.SATURDAY || day.dayOfWeek == DayOfWeek.SUNDAY) rules.weekendMinutes else rules.weekdayMinutes
 
@@ -120,7 +129,11 @@ object KidsTime {
             // Watching does not count against the limits meanwhile only in that nothing locks;
             // the minutes still add up, so look at the end of the allowance as it will be then.
             val end = usage.copy(usedMs = usage.usedMs + (usage.allowUntil - now), allowUntil = 0)
-            return if (ruleLock(rules, end, usage.allowUntil, zone) != null) usage.allowUntil - now else null
+            // So does the watching toward a break, which starts as soon as the allowance ends
+            // (advance); unless that is the next day, when the day's watching starts over.
+            val sameDay = Instant.ofEpochMilli(usage.allowUntil).atZone(zone).toLocalDate() == at.toLocalDate()
+            val breakDue = sameDay && rules.breakEvery > 0 && usage.continuousMs + (usage.allowUntil - now) >= rules.breakEvery * 60_000L
+            return if (breakDue || ruleLock(rules, end, usage.allowUntil, zone) != null) usage.allowUntil - now else null
         }
         val left = mutableListOf<Long>()
         val limit = limitMinutes(rules, at.toLocalDate())
@@ -191,6 +204,7 @@ object Restricted {
 
     var usage by mutableStateOf(KidsUsage()); private set
     private var usageDay = ""
+    private var clockBehindNoted = false
 
     /** The lock now, recomputed by KidsWatch; null while not locked or not [active]. */
     var lock by mutableStateOf<KidsLock?>(null)
@@ -303,10 +317,18 @@ object Restricted {
 
     private fun dayOf(now: Long) = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toString()
 
-    /** A new day starts with nothing watched; a break or an allowance from yesterday is over. */
+    /**
+     * A new day starts with nothing watched; a break or an allowance from yesterday is over. Only
+     * a later day does: see [KidsTime.isNewDay].
+     */
     private fun rollDay(now: Long) {
         val day = dayOf(now)
         if (day == usageDay) return
+        if (!KidsTime.isNewDay(usageDay, day)) {
+            if (!clockBehindNoted) DiagLog.i("kids: clock at $day, before $usageDay; the day's time is kept")
+            clockBehindNoted = true
+            return
+        }
         usageDay = day
         saveUsage(KidsUsage(allowUntil = usage.allowUntil.takeIf { it > now } ?: 0))
     }
