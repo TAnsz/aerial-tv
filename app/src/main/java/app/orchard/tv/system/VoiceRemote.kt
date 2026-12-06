@@ -109,8 +109,6 @@ object VoiceRemote {
     private const val REPEAT_WINDOW_MS = 1_500L
     private var lastInstruction: Pair<String, Long>? = null
 
-    /** Set by the one-off probe in [follow]; see there. */
-    private var probed = false
 
     /**
      * What the viewer said, as the assistant heard it, kept for the instruction it belongs to.
@@ -163,7 +161,7 @@ object VoiceRemote {
             // against 1241 in -v time, the difference being the timestamp's own width.
             val builder = ProcessBuilder(
                 "/system/bin/logcat", "-T", "1", "-v", "brief",
-                "-s", "$STATS_TAG:D", "$PROC_TAG:D", "AerialDiag:I", "*:S",
+                "-s", "$STATS_TAG:D", "$PROC_TAG:D", "*:S",
             )
             builder.redirectErrorStream(true)
             val p = builder.start()
@@ -185,11 +183,6 @@ object VoiceRemote {
                         handle(line)
                     } else if (line.contains(STATS_LOG_MARK) && line.contains("query=")) {
                         rememberQuery(line)
-                    } else if (line.contains("AerialDiag") && !probed) {
-                        // Probe: proves the child reads at all. Once only -- the line this writes
-                        // is itself AerialDiag, and reading that again would loop for ever.
-                        probed = true
-                        DiagLog.i("voice: probe read a line")
                     }
                 }
             }
