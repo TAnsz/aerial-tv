@@ -69,6 +69,16 @@ object VoiceRemote {
      */
     private const val VOICE_LOG_MARK = "app=proc="
 
+    /**
+     * The second line, the one with what the viewer actually said: the statistics report ends in
+     * `query=下一集`. It comes about 1.5 s after the instruction and is ~900 bytes of JSON, so it
+     * is never used to trigger anything -- only to know the words.
+     */
+    private const val STATS_LOG_MARK = "nlp=stats=util"
+
+    /** `query=` runs to the end of the report: `..., requestid=<id>, query=下一集}`. */
+    private val QUERY = Regex("query=([^,}]+)")
+
     /** The assistant's package, and the two components this talks to. */
     private const val ASSISTANT_PACKAGE = "com.xiaomi.voicecontrol"
     private const val VOICE_SERVICE = "com.xiaomi.voicecontrol/.VoiceControlService"
@@ -94,6 +104,18 @@ object VoiceRemote {
      */
     private const val REPEAT_WINDOW_MS = 1_500L
     private var lastInstruction: Pair<String, Long>? = null
+
+    /**
+     * What the viewer said, as the assistant heard it, kept for the instruction it belongs to.
+     * The words arrive after the instruction, so the instruction is acted on first and the words
+     * are attached for the log and for the spoken answer.
+     */
+    @Volatile
+    private var lastSaid = ""
+
+    /** The instruction whose sentence has not arrived yet, for the log line the words complete. */
+    @Volatile
+    private var pendingAction: String? = null
 
     /** True once the log was opened; false when READ_LOGS is missing, for the diagnostics report. */
     @Volatile
@@ -139,8 +161,15 @@ object VoiceRemote {
             BufferedReader(InputStreamReader(p.inputStream)).use { input ->
                 while (true) {
                     val line = input.readLine() ?: break
-                    // Cheap reject first: only the instruction line carries both.
-                    if (line.contains(VOICE_LOG_MARK) && line.contains("opt:")) handle(line)
+                    // Two lines matter, and they arrive in this order:
+                    //   =vc=app=proc=       short, the instruction and its amount -- acts at once
+                    //   =vc=nlp=stats=util= long JSON, and the only one with what was said
+                    // Reading both is what makes the log line "voice: NEXT_EPISODE (下一集)".
+                    if (line.contains(VOICE_LOG_MARK) && line.contains("opt:")) {
+                        handle(line)
+                    } else if (line.contains(STATS_LOG_MARK) && line.contains("query=")) {
+                        rememberQuery(line)
+                    }
                 }
             }
         } catch (t: Throwable) {
@@ -166,7 +195,26 @@ object VoiceRemote {
         val last = lastInstruction
         if (last != null && last.first == action && now - last.second < REPEAT_WINDOW_MS) return
         lastInstruction = action to now
+        // The words come with the statistics line, 1.5 s after this one, so the key goes out at
+        // once and the sentence is recorded when it arrives. Waiting for it would put 1.5 s
+        // between "快进" and the picture moving, which is worse than a log line that reads
+        // "NEXT_EPISODE (下一集)" a moment later.
+        pendingAction = action
         handler.post { send(action) }
+    }
+
+    /**
+     * Keeps the words of the sentence just recognised. Recorded and spoken back, never acted on:
+     * the instruction is what decides what happens, and the assistant has already turned "下一期"
+     * and "下一集" into the same NEXT_EPISODE.
+     */
+    private fun rememberQuery(line: String) {
+        val said = QUERY.find(line)?.groupValues?.get(1)?.trim().orEmpty()
+        if (said.isEmpty()) return
+        lastSaid = said
+        val action = pendingAction
+        pendingAction = null
+        DiagLog.i(if (action == null) "voice: heard \"$said\"" else "voice: $action (\"$said\")")
     }
 
     /** Sends the media key for one instruction, on the main thread, once a player is known. */
@@ -210,7 +258,12 @@ object VoiceRemote {
         }, 250)
     }
 
-    /** What to say back, or null to leave the assistant's own reply alone. */
+    /**
+     * What to say back, or null to leave the assistant's own reply alone.
+     *
+     * Short and fixed on purpose: a reply that repeats what was said ("已为您快进") is longer than
+     * the moment it describes, and the viewer is looking at the picture, not listening to prose.
+     */
     private fun replyFor(action: String): String? = when (action) {
         "PAUSE_PLAYING" -> "已暂停"
         "RESUME_PLAYING" -> "继续播放"
