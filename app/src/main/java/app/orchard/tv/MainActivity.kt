@@ -85,6 +85,7 @@ import app.orchard.tv.system.FrameStats
 import app.orchard.tv.wallpaper.AerialFormats
 import app.orchard.tv.wallpaper.ScreensaverMode
 import app.orchard.tv.system.SystemScreensaver
+import app.orchard.tv.system.VoiceRemote
 import app.orchard.tv.system.WhaleyBoot
 import app.orchard.tv.system.WhaleyCecSwitch
 import app.orchard.tv.system.Diagnostics
@@ -297,6 +298,9 @@ class MainActivity : ComponentActivity() {
         SystemProbe.noteXgimiFirmware(this)
         Restricted.init(this)
         KidsWatch.start(this)
+        // The assistant's resolved playback instruction reaches the player only through here; see
+        // VoiceRemote. Started once per process, harmless where READ_LOGS was never granted.
+        VoiceRemote.start(this)
         // After the settings: the artwork's size follows the number of apps a row.
         TileArtFactory.useCanvasDensity(canvasDensity(resources.displayMetrics) * uhd)
         Sounds.init(this)

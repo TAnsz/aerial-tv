@@ -132,6 +132,10 @@ restart_aerial() {
 grant() {
   adb shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION 2>/dev/null || true   # Wi-Fi name
   adb shell pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS 2>/dev/null || true  # keep Home Guard (and ADB) on
+  # Xiaomi's voice assistant writes the playback instruction it resolved into its log, and drives
+  # no player it does not know; reading that log is how "暂停"/"下一集"/"快进" reach the player
+  # (system/VoiceRemote.kt). Without this grant the feature is simply off, nothing else changes.
+  adb shell pm grant "$PKG" android.permission.READ_LOGS 2>/dev/null || true
   adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow 2>/dev/null || true             # open Aerial after boot
   adb shell appops set "$PKG" WRITE_SETTINGS allow 2>/dev/null || true                  # brightness
   adb shell appops set "$PKG" REQUEST_INSTALL_PACKAGES allow 2>/dev/null || true        # update from Control Center
@@ -508,4 +512,3 @@ echo "Home Guard is enabled but Android has not started it." >&2
 echo "Some TCL / Hisense firmwares block sideloaded accessibility services: allow Aerial under the" >&2
 echo "TV's security app (自启动 / 无障碍 / 权限管理), then run this script again." >&2
 exit 1
-

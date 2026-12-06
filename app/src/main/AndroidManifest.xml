@@ -36,6 +36,13 @@
     <uses-permission android:name="android.permission.WRITE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Reading Xiaomi's voice assistant log, where it writes the playback instruction it resolved
+         ("opt: NEXT_EPISODE", "opt: SEEK_TO_RELATIVE_POS |relativePostionInMillis|20000"). That
+         assistant drives no player it does not know, so this is how "暂停"/"下一集"/"快进" reach
+         the player at all; see system/VoiceRemote.kt. No app can take this permission for itself:
+         tools/install.sh grants it over ADB, next to WRITE_SECURE_SETTINGS. -->
+    <uses-permission android:name="android.permission.READ_LOGS"
+        tools:ignore="ProtectedPermissions" />
     <!-- Which app is in front, where a launcher hides from accessibility (Xiaomi PatchWall on
          Android 6, issue #81); granted over ADB. -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"

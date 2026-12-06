@@ -39,6 +39,10 @@ class RevivalListener : NotificationListenerService() {
 
     override fun onCreate() {
         super.onCreate()
+        // The most reliable start after the firmware force-stops Aerial (standby on Xiaomi): the
+        // system rebinds this listener even for a stopped app. The assistant's log is watched from
+        // here too, so "暂停"/"下一集" work again without Aerial's Home having been opened.
+        app.orchard.tv.system.VoiceRemote.start(this)
         // Skyworth 8N312_H5D (Android 8) binds this service at boot, but leaves the guard
         // enabled and unbound. Do not depend on onListenerConnected or USER_UNLOCKED alone:
         // either callback can be missing, while the service and its main looper are alive.
