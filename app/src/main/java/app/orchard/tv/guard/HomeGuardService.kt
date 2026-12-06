@@ -1401,9 +1401,16 @@ class HomeGuardService : AccessibilityService() {
             // once-per-boot key rebind there would not happen (seen on this TV's boot).
             GuardSetup.rebindForJmgoKeys(this)
         }
+        // A firmware app Xiaomi brings up instead of Home on a wake: see WAKE_OVER_HOME_APPS.
+        // Only while the wake is fresh, so opening one from Aerial's grid and pressing Home a
+        // minute later still leaves it alone.
+        val wokeOverHome = woke && last?.first in WAKE_OVER_HOME_APPS &&
+            SystemClock.elapsedRealtime() - screenOnAt < WAKE_OVER_HOME_WINDOW_MS
+        if (wokeOverHome) DiagLog.i("guard: $reason with ${last?.first} over Home after a wake; bringing Aerial back")
         val stockInFront = last == null || (last.first in stockHomes && !jmgoPlayer) ||
             isHomeChooser(last.first, last.second) ||
             firmwarePushedAtBoot(last.first) ||
+            wokeOverHome ||
             (coveredSilently && aerialCoveredUnseen(last))
         // Aerial is in front after a wake because the guard already brought it back when the stock
         // launcher showed, or because it survived standby; either way the input the TV starts on
@@ -2641,6 +2648,23 @@ class HomeGuardService : AccessibilityService() {
         private const val PACKAGE_SETTLE_MS = 1000L
         private const val ACTIVITY_SETTLE_MS = 1000L
         private const val PATCHWALL = "com.mitv.tvhome"
+
+        /**
+         * Firmware apps Xiaomi brings to the front on a wake instead of the Home screen: its TV
+         * manager and app store are in the speedboot white list (ActivityTaskManager's
+         * "speedboot-pid is ... com.xiaomi.mitv.tvmanager"), and whichever of them ran last is
+         * resumed over Home. Neither declares HOME, so without this the guard reads them as an app
+         * the viewer opened and leaves them there, and the TV wakes on the manager instead of
+         * Aerial. Only on a wake: opened from Aerial's own grid they are what the viewer wants.
+         */
+        /** How long after the screen lights a firmware app still counts as "over Home on a wake". */
+        private const val WAKE_OVER_HOME_WINDOW_MS = 15_000L
+
+        private val WAKE_OVER_HOME_APPS = setOf(
+            "com.xiaomi.mitv.tvmanager",
+            "com.xiaomi.mitv.appstore",
+            "com.xiaomi.mitv.settings",
+        )
         /**
          * PatchWall's boot cover, which comes up over Aerial some 20 s into a boot and is no home
          * activity. Taken over from usage stats in the boot window, at the next poll instead of at
