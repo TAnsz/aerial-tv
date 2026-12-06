@@ -185,7 +185,7 @@ class ConfigReceiver : BroadcastReceiver() {
         //                                 screen went off, if it is one of these; see LastApp)
         intent.getStringExtra("last_apps")?.let {
             LastApp.setPackages(context, it)
-            resultData = "last_apps=${LastApp.PACKAGES.joinToString(",")}"
+            resultData = "last_apps=${LastApp.packages(context).joinToString(",")}"
             return
         }
         if (intent.hasExtra("keep_adb")) GuardSetup.setKeepAdb(context, intent.getBooleanExtra("keep_adb", false))

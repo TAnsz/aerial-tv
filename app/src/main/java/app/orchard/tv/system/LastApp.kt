@@ -59,7 +59,7 @@ object LastApp {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /** What the viewer may have carried over a screen off; empty means Aerial's Home every time. */
-    private fun packages(context: Context): Set<String> = cached ?: synchronized(this) {
+    fun packages(context: Context): Set<String> = cached ?: synchronized(this) {
         cached ?: (prefs(context).getString(APPS, null)
             ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()).also { cached = it }
     }
