@@ -106,16 +106,10 @@ object VoiceRemote {
     private const val REPEAT_WINDOW_MS = 1_500L
     private var lastInstruction: Pair<String, Long>? = null
 
-
     /**
-     * What the viewer said, as the assistant heard it, kept for the instruction it belongs to.
-     * The words arrive after the instruction, so the instruction is acted on first and the words
-     * are attached for the log and for the spoken answer.
+     * The instruction whose sentence has not arrived yet. The words come with the statistics line
+     * 1.5 s later, so the key goes out first and this records what completes the log line.
      */
-    @Volatile
-    private var lastSaid = ""
-
-    /** The instruction whose sentence has not arrived yet, for the log line the words complete. */
     @Volatile
     private var pendingAction: String? = null
 
@@ -197,7 +191,6 @@ object VoiceRemote {
     private fun rememberQuery(line: String) {
         val said = QUERY.find(line)?.groupValues?.get(1)?.trim().orEmpty()
         if (said.isEmpty()) return
-        lastSaid = said
         val action = pendingAction
         pendingAction = null
         DiagLog.i(if (action == null) "voice: heard \"$said\"" else "voice: $action (\"$said\")")
@@ -271,6 +264,7 @@ object VoiceRemote {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 runCatching { context.startForegroundService(intent) }.onFailure { t ->
                     Log.i(TAG, "voice: could not reach the assistant (${t.javaClass.simpleName})")
+                    DiagLog.i("voice: could not reach the assistant (${t.javaClass.simpleName})")
                 }
             }
         }
@@ -321,10 +315,13 @@ object VoiceRemote {
             }
             wanted == 0L || (state.actions and wanted) != 0L
         }
-        if (playing.isEmpty() && sessions.isNotEmpty()) {
-            // Worth a line: it is what a player that does not claim the command looks like, and
-            // what "the key did nothing" is reported as (TVBox before it advertised FAST_FORWARD).
-            DiagLog.i("voice: no session claims $action (${sessions.joinToString { it.packageName }})")
+        if (playing.isEmpty()) {
+            // Worth a line either way: no session at all means nothing is playing, and a session
+            // that does not claim the command is what a player without it looks like (TVBox
+            // before it advertised FAST_FORWARD).
+            DiagLog.i(
+                "voice: no session claims $action (${sessions.joinToString { it.packageName }.ifEmpty { "none" }})",
+            )
         }
         return playing.firstOrNull()
     }
