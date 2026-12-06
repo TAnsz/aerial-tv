@@ -157,10 +157,14 @@ object VoiceRemote {
             val p = builder.start()
             process = p
             reading = true
-            DiagLog.i("voice: watching the assistant's log")
+            DiagLog.i("voice: watching the assistant's log (pid ${runCatching { p.pid() }.getOrNull()}, since \"$since\")")
             BufferedReader(InputStreamReader(p.inputStream)).use { input ->
+                var seen = 0
                 while (true) {
                     val line = input.readLine() ?: break
+                    // Counted so the diagnostics can tell "the log was never readable" from
+                    // "readable but this sentence was not in it".
+                    if (++seen % 500 == 0) DiagLog.i("voice: $seen log lines read so far")
                     // Two lines matter, and they arrive in this order:
                     //   =vc=app=proc=       short, the instruction and its amount -- acts at once
                     //   =vc=nlp=stats=util= long JSON, and the only one with what was said
