@@ -40,6 +40,7 @@ import app.orchard.tv.system.CecSwitch
 import app.orchard.tv.system.CoocaaHome
 import app.orchard.tv.system.DeviceProfile
 import app.orchard.tv.system.DiagLog
+import app.orchard.tv.system.LastApp
 import app.orchard.tv.system.SystemProbe
 
 /**
@@ -598,7 +599,10 @@ class HomeGuardService : AccessibilityService() {
             updateKeyFilter()
             if (screenOff) {
                 // Credential storage, like the Home note below: not while locked.
-                if (GuardSetup.isUserUnlocked(this@HomeGuardService)) BootOpen.noteScreenOff(this@HomeGuardService)
+                if (GuardSetup.isUserUnlocked(this@HomeGuardService)) {
+                    BootOpen.noteScreenOff(this@HomeGuardService)
+                    LastApp.noteScreenOff(this@HomeGuardService)
+                }
                 if (GuardSetup.offInStandby(this@HomeGuardService)) GuardSetup.stepOutForStandby(this@HomeGuardService)
                 return
             }
@@ -681,6 +685,7 @@ class HomeGuardService : AccessibilityService() {
             if (SystemClock.elapsedRealtime() < BOOT_WINDOW_MS && GuardSetup.isUserUnlocked(this@HomeGuardService)) {
                 BootOpen.noteHomeKey(this@HomeGuardService)
             }
+            LastApp.noteHomeKey(this@HomeGuardService)
             if (backOnPause) noteHomeInAerial()
             val front = lastWindow?.first
             if (front != null && front !in stockHomes) {
@@ -2151,6 +2156,9 @@ class HomeGuardService : AccessibilityService() {
         val before = lastWindow?.first
         if (isActivity(pkg, cls)) {
             lastWindow = pkg to cls
+            // What the wake may carry over a screen off (LastApp): the firmware's own move to Home
+            // comes before the screen-off broadcast, so it is noted here, while the app still is up.
+            if (!screenOff) LastApp.noteFront(this, pkg)
             if (!CecHome.active(this, pkg)) {
                 lastCecHomeUp = Long.MIN_VALUE / 2
                 handler.removeCallbacks(cecHomeHold)
