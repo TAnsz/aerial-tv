@@ -487,6 +487,8 @@ class MainActivity : ComponentActivity() {
      */
     private fun openLastApp(reason: String) {
         if (AerialSettings.hasBootTarget) return
+        // Starting an activity can light the screen (issue #22): only with it on, as goHome does.
+        if (getSystemService<PowerManager>()?.isInteractive != true) return
         val pkg = LastApp.due(this) ?: return
         val launch = runCatching {
             (packageManager.getLeanbackLaunchIntentForPackage(pkg) ?: packageManager.getLaunchIntentForPackage(pkg))
