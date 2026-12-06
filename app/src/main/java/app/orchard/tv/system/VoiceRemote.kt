@@ -50,8 +50,23 @@ import java.util.concurrent.atomic.AtomicBoolean
 object VoiceRemote {
     private const val TAG = "AerialVoice"
 
-    /** The assistant's tag for the line that carries the resolved instruction. */
-    private const val VOICE_LOG_MARK = "nlp=stats=util"
+    /**
+     * The line that carries the instruction, and the one the viewer actually hears about.
+     *
+     * The assistant writes two: a long statistics report under `=vc=nlp=stats=util=` about a
+     * second and a half later, and this short one first:
+     *
+     * ```
+     * D/=vc=app=proc=( 2253): OpIoPool-thread-2 | handleOperate, opt: PAUSE_PLAYING, detail:
+     * D/=vc=app=proc=( 2253): OpIoPool-thread-5 | handleOperate, opt: SEEK_TO_RELATIVE_POS,
+     *                                          detail: |relativePostionInMillis|20000
+     * ```
+     *
+     * The short one is used: it appears first, it carries the same instruction, and being short
+     * it survives logcat's compact formats (the statistics line is ~900 bytes of JSON and a
+     * compact format can cut it before the `opt:`).
+     */
+    private const val VOICE_LOG_MARK = "app=proc="
 
     /** The assistant's package, and the two components this talks to. */
     private const val ASSISTANT_PACKAGE = "com.xiaomi.voicecontrol"
@@ -104,7 +119,9 @@ object VoiceRemote {
             // comes after it; logcat stamps lines with this TV's clock.
             val since = java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US)
                 .format(java.util.Date())
-            val builder = ProcessBuilder("/system/bin/logcat", "-T", since, "-v", "brief")
+            // No -v: the default format keeps the whole line, and this line's `detail:` carries
+            // the amount the viewer meant (20 s for 快进).
+            val builder = ProcessBuilder("/system/bin/logcat", "-T", since)
             builder.redirectErrorStream(true)
             val p = builder.start()
             process = p
