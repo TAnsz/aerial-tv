@@ -1,11 +1,16 @@
 package app.orchard.tv.system
 
+import android.content.ComponentName
 import android.content.Context
 import android.media.AudioManager
+import android.media.session.MediaController
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.KeyEvent
+import app.orchard.tv.guard.RevivalListener
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.atomic.AtomicBoolean
@@ -29,8 +34,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Verified on a Redmi A Pro 75 2026 (MiTV-ASSU0, Android 14, HyperOS TV OS3.0.116.0): saying
  * 暂停 / 继续播放 / 快进 / 下一集 produced exactly those lines, each followed by `RESULT_FAIL`
- * and `not hit app processor`. This reads that line and sends the matching media key, which
- * Android delivers to the media button session -- the player the viewer is watching.
+ * and `not hit app processor`. So the instruction is read from the log and the matching media key
+ * is sent, which Android delivers to the media button session -- the player the viewer is watching.
+ *
+ * The assistant does not check that anything is playing before it says "好的"; a key sent with no
+ * player would land nowhere, and one sent while another app plays music would stop that music.
+ * So each instruction is first matched against the session that is actually active: nothing
+ * playing means nothing is sent. See [target].
  *
  * Reading another app's log needs READ_LOGS, which no app can take for itself: tools/install.sh
  * grants it over ADB once. Without it the log cannot be opened, nothing here runs, and the TV
@@ -47,7 +57,7 @@ object VoiceRemote {
             "|SEEK_TO_POSITION|FAST_FORWARD|REWIND|STOP_PLAYING)\\b",
     )
 
-    /** Kept only to reach AudioManager from the log thread's posted work. */
+    /** Kept only to reach the media session manager from the log thread's posted work. */
     @Volatile
     private var appContext: Context? = null
 
@@ -58,6 +68,14 @@ object VoiceRemote {
     /** True once the log was opened; false when READ_LOGS is missing, for the diagnostics report. */
     @Volatile
     var reading = false
+        private set
+
+    /** The last instruction that was carried out, and the last one that was dropped and why. */
+    @Volatile
+    var lastSent = ""
+        private set
+    @Volatile
+    var lastDropped = ""
         private set
 
     /**
@@ -109,24 +127,88 @@ object VoiceRemote {
     private fun handle(line: String) {
         val opt = OPT.find(line) ?: return
         val action = opt.groupValues[1]
-        Log.i(TAG, "voice: $action")
-        DiagLog.i("voice: $action")
         handler.post { send(action) }
     }
 
-    /** Sends the media key for one instruction, on the main thread. */
+    /** Sends the media key for one instruction, on the main thread, once a player is known. */
     private fun send(action: String) {
-        when (action) {
-            "PAUSE_PLAYING", "STOP_PLAYING" -> key(KeyEvent.KEYCODE_MEDIA_PAUSE)
-            "RESUME_PLAYING" -> key(KeyEvent.KEYCODE_MEDIA_PLAY)
-            "NEXT_EPISODE" -> key(KeyEvent.KEYCODE_MEDIA_NEXT)
-            "PREVIOUS_EPISODE" -> key(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-            // The player decides what a forward/back key means: TVBox moves by its own step
-            // (20 s), and a player without that command ignores it rather than breaking.
-            "SEEK_TO_RELATIVE_POS", "FAST_FORWARD", "SEEK_TO_POSITION" ->
-                key(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
-            "REWIND" -> key(KeyEvent.KEYCODE_MEDIA_REWIND)
+        val keyCode = keyFor(action) ?: return
+        val target = target(action)
+        if (target == null) {
+            lastDropped = "$action: no player"
+            Log.i(TAG, "voice: $action, nothing playing; no key sent")
+            DiagLog.i("voice: $action, nothing playing; no key sent")
+            return
         }
+        lastSent = action
+        Log.i(TAG, "voice: $action -> $keyCode for ${target.packageName}")
+        DiagLog.i("voice: $action -> key $keyCode for ${target.packageName}")
+        key(keyCode)
+    }
+
+    /** The key one instruction means, or null for an instruction this does not handle. */
+    private fun keyFor(action: String): Int? = when (action) {
+        "PAUSE_PLAYING", "STOP_PLAYING" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+        "RESUME_PLAYING" -> KeyEvent.KEYCODE_MEDIA_PLAY
+        "NEXT_EPISODE" -> KeyEvent.KEYCODE_MEDIA_NEXT
+        "PREVIOUS_EPISODE" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+        // The player decides what a forward/back key means: TVBox moves by its own step (20 s),
+        // and a player without that command ignores it rather than breaking.
+        "SEEK_TO_RELATIVE_POS", "FAST_FORWARD", "SEEK_TO_POSITION" ->
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+        "REWIND" -> KeyEvent.KEYCODE_MEDIA_REWIND
+        else -> null
+    }
+
+    /**
+     * The session this instruction may drive, or null when there is none.
+     *
+     * Only a session that is playing (or paused mid-film) counts: a stopped one means the viewer
+     * is on a Home screen, where "下一集" has nothing to act on. A session that does not claim the
+     * command is skipped too -- Android drops such a key, and sending it would only risk reaching
+     * a different app's music. This is what keeps "暂停" from stopping music the viewer did not
+     * ask about, and "快进" from doing nothing quietly.
+     */
+    private fun target(action: String): MediaController? {
+        val context = appContext ?: return null
+        val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+            ?: return null
+        // getActiveSessions needs a notification listener, which Aerial already has for revival.
+        val sessions = runCatching {
+            manager.getActiveSessions(ComponentName(context, RevivalListener::class.java))
+        }.getOrElse { t ->
+            Log.i(TAG, "voice: cannot list sessions (${t.javaClass.simpleName})")
+            return null
+        }
+        val wanted = actionToPlaybackAction(action)
+        val playing = sessions.filter { controller ->
+            val state = controller.playbackState ?: return@filter false
+            if (state.state != PlaybackState.STATE_PLAYING &&
+                state.state != PlaybackState.STATE_PAUSED &&
+                state.state != PlaybackState.STATE_BUFFERING
+            ) {
+                return@filter false
+            }
+            wanted == 0L || (state.actions and wanted) != 0L
+        }
+        if (playing.isEmpty() && sessions.isNotEmpty()) {
+            // Worth a line: it is what a player that does not claim the command looks like, and
+            // what "the key did nothing" is reported as (TVBox before it advertised FAST_FORWARD).
+            DiagLog.i("voice: no session claims $action (${sessions.joinToString { it.packageName }})")
+        }
+        return playing.firstOrNull()
+    }
+
+    /** The PlaybackState action a media key turns into, or 0 when any active session will do. */
+    private fun actionToPlaybackAction(action: String): Long = when (action) {
+        "PAUSE_PLAYING", "STOP_PLAYING" -> PlaybackState.ACTION_PAUSE
+        "RESUME_PLAYING" -> PlaybackState.ACTION_PLAY
+        "NEXT_EPISODE" -> PlaybackState.ACTION_SKIP_TO_NEXT
+        "PREVIOUS_EPISODE" -> PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        "SEEK_TO_RELATIVE_POS", "FAST_FORWARD", "SEEK_TO_POSITION" ->
+            PlaybackState.ACTION_FAST_FORWARD
+        "REWIND" -> PlaybackState.ACTION_REWIND
+        else -> 0L
     }
 
     private fun key(keyCode: Int) {
