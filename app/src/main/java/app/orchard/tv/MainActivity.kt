@@ -94,7 +94,6 @@ import app.orchard.tv.system.NetKind
 import app.orchard.tv.system.SystemProbe
 import app.orchard.tv.system.HisenseSources
 import app.orchard.tv.system.KonkaSources
-import app.orchard.tv.system.LastApp
 import app.orchard.tv.system.HomeReopen
 import app.orchard.tv.system.LaunchFallback
 import app.orchard.tv.system.settingsLaunchIntent
@@ -393,7 +392,6 @@ class MainActivity : ComponentActivity() {
         if (fresh && firstStartSinceBoot()) openBootSource("boot")
         if (intent.getBooleanExtra(EXTRA_WOKE, false)) openBootSource("brought back on wake")
         if (intent.getBooleanExtra(EXTRA_REOPEN_BOOT, false)) openBootSource("covered by the stock launcher", again = true)
-        if (intent.getBooleanExtra(EXTRA_WOKE, false) || fresh) openLastApp("brought back on wake")
         if (fromLocked) {
             // This window already went through onStart and onResume while locked (both returned
             // early) and the system will not call them again unless it stops and starts the
@@ -455,7 +453,6 @@ class MainActivity : ComponentActivity() {
             idleHandler.postDelayed({
                 if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                     openBootSource("screen on")
-                    openLastApp("screen on")
                 }
             }, 1500)
         }
@@ -477,31 +474,6 @@ class MainActivity : ComponentActivity() {
         if (boot < 0 || prefs.getInt("boot_source_boot", -2) == boot) return false
         prefs.edit().putInt("boot_source_boot", boot).apply()
         return true
-    }
-
-    /**
-     * Opens the app the viewer was in when the screen went off, if it is one LastApp carries
-     * (Xiaomi's firmware sends the TV to Home and force-stops it, so the wake would show Home).
-     * Once per screen off, and only over Aerial's own Home: with an app the TV starts on, that is
-     * what the viewer waits for.
-     */
-    private fun openLastApp(reason: String) {
-        if (AerialSettings.hasBootTarget) return
-        // Starting an activity can light the screen (issue #22): only with it on, as goHome does.
-        if (getSystemService<PowerManager>()?.isInteractive != true) return
-        val pkg = LastApp.due(this) ?: return
-        val launch = runCatching {
-            (packageManager.getLeanbackLaunchIntentForPackage(pkg) ?: packageManager.getLaunchIntentForPackage(pkg))
-                ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        }.getOrNull() ?: run {
-            DiagLog.i("$reason: $pkg is not installed; not opening it")
-            LastApp.noteCarried(this)
-            return
-        }
-        DiagLog.i("$reason: opening $pkg, the app in front when the screen went off")
-        LastApp.noteCarried(this)
-        openedAppSinceHome = true
-        open(launch)
     }
 
     /**
@@ -1008,7 +980,6 @@ class MainActivity : ComponentActivity() {
         DiagLog.i("onNewIntent ${intent.action}")
         if (intent.getBooleanExtra(EXTRA_WOKE, false)) openBootSource("brought back on wake")
         if (intent.getBooleanExtra(EXTRA_REOPEN_BOOT, false)) openBootSource("covered by the stock launcher", again = true)
-        if (intent.getBooleanExtra(EXTRA_WOKE, false)) openLastApp("brought back on wake")
         if (intent.action == ACTION_PREVIEW_SCREENSAVER) {
             idleHandler.post { startScreensaver(asked = true) }
             return

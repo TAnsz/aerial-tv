@@ -10,7 +10,6 @@ import app.orchard.tv.settings.Effects
 import app.orchard.tv.system.DeviceProfile
 import app.orchard.tv.system.DiagLog
 import app.orchard.tv.system.HisenseSources
-import app.orchard.tv.system.LastApp
 import app.orchard.tv.system.SystemProbe
 import app.orchard.tv.update.Updates
 import app.orchard.tv.ui.components.DiagLayers
@@ -23,8 +22,6 @@ import kotlinx.coroutines.launch
 /**
  * Options set from a computer over ADB, e.g.
  *   adb shell am broadcast -a app.orchard.tv.CONFIG -n app.orchard.tv/.guard.ConfigReceiver --ez keep_adb true
- *   ... --es last_apps 'com.github.tvbox.osc.jun'  (a screen off carries that app over the wake;
- *                                   see LastApp)
  *   ... --ez own_screensaver true   (keep Aerial as the system screensaver; see GuardSetup)
  *   ... --ez guard_off_in_standby true  (Home Guard leaves at screen off, back at screen on;
  *                                   for TVs that do not wake with it enabled, issue #371)
@@ -180,13 +177,6 @@ class ConfigReceiver : BroadcastReceiver() {
         if (intent.getBooleanExtra("check_update", false)) {
             Updates.init(context)
             Updates.checkIfStale(force = true)
-        }
-        // ... --es last_apps 'com.github.tvbox.osc.jun'  (the wake opens what was in front when the
-        //                                 screen went off, if it is one of these; see LastApp)
-        intent.getStringExtra("last_apps")?.let {
-            LastApp.setPackages(context, it)
-            resultData = "last_apps=${LastApp.packages(context).joinToString(",")}"
-            return
         }
         if (intent.hasExtra("keep_adb")) GuardSetup.setKeepAdb(context, intent.getBooleanExtra("keep_adb", false))
         // ... --ei adb_probe_port <port>   (verify the keep_adb toggle without closing a working
