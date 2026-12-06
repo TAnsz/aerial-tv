@@ -17,8 +17,12 @@ new_urls = f'''    // This build is the com.ts.launcher fork of Aerial (aerial-t
     // the upstream ones, so Control Center still explains what a version brought.
     private const val VERSION_URL = "https://api.github.com/repos/{FORK}/releases/latest"
     private const val NOTES_URL = "https://aerial.qust.me/download/notes.json"'''
-assert old_urls in s, "VERSION_URL block not found"
-s = s.replace(old_urls, new_urls)
+if old_urls in s:
+    s = s.replace(old_urls, new_urls)
+elif new_urls.strip() in s or "api.github.com/repos/TAnsz/aerial-tv/releases/latest" in s:
+    print("VERSION_URL already points at this fork")
+else:
+    sys.exit("VERSION_URL block not found and not already patched")
 
 # 2) Parse the release JSON down to the version the checker compares.
 old_read = '''    private fun read(url: String): String {
@@ -56,8 +60,12 @@ new_read = '''    private fun read(url: String): String {
         if (tag.isBlank()) error("no tag_name in the release")
         return tag.removePrefix("v").trim()
     }'''
-assert old_read in s, "read() block not found"
-s = s.replace(old_read, new_read)
+if old_read in s:
+    s = s.replace(old_read, new_read)
+elif "versionFromRelease" in s:
+    print("read() already parses the release JSON")
+else:
+    sys.exit("read() block not found and not already patched")
 
 # 3) APK sources: this fork's release asset first, then the API's asset URL is not usable
 #    without a token, so keep a direct download URL plus the upstream one as a last resort.
@@ -74,11 +82,16 @@ new_src = f'''        val name = "aerial-${{BuildConfig.FLAVOR}}.apk"
             "https://github.com/{FORK}/releases/latest/download/$name",
             "https://aerial.qust.me/download/$name",
         )'''
-assert old_src in s, "sources block not found"
-s = s.replace(old_src, new_src)
+if old_src in s:
+    s = s.replace(old_src, new_src)
+elif "github.com/TAnsz/aerial-tv/releases/latest/download" in s:
+    print("APK sources already point at this fork")
+else:
+    sys.exit("sources block not found and not already patched")
 
 if s == orig:
-    print("nothing changed", file=sys.stderr); sys.exit(1)
+    print("nothing changed; already patched")
+    sys.exit(0)
 
 p.write_text(s, encoding="utf-8")
 print("patched", p)
