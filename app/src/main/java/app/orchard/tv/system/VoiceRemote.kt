@@ -69,6 +69,10 @@ object VoiceRemote {
      */
     private const val VOICE_LOG_MARK = "app=proc="
 
+    /** The two logcat tags, as logcat's -s wants them (the equals signs are part of the tag). */
+    private const val PROC_TAG = "=vc=app=proc="
+    private const val STATS_TAG = "=vc=nlp=stats=util="
+
     /**
      * The second line, the one with what the viewer actually said: the statistics report ends in
      * `query=下一集`. It comes about 1.5 s after the instruction and is ~900 bytes of JSON, so it
@@ -145,19 +149,24 @@ object VoiceRemote {
 
     private fun follow(context: Context) {
         try {
-            // The buffer already holds lines from before this started, and a stale "next episode"
-            // would change what the viewer is watching. -T with a wall-clock time keeps only what
-            // comes after it; logcat stamps lines with this TV's clock.
-            val since = java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US)
-                .format(java.util.Date())
-            // No -v: the default format keeps the whole line, and this line's `detail:` carries
-            // the amount the viewer meant (20 s for 快进).
-            val builder = ProcessBuilder("/system/bin/logcat", "-T", since)
+            // Same shape as the channel assistant that works on Xiaomi TVs: an explicit tag
+            // filter (-s) and -T 1, which starts from the newest line and then follows.
+            //
+            // The filter is what makes it work. Without it the child sat with utime 0 on
+            // MiTV-ASSU0 and read not one byte, while the identical command in a shell read
+            // thousands of lines in the same seconds; nothing else about the call differed.
+            //
+            // -v brief keeps the whole line: measured 1222 bytes for the statistics report
+            // against 1241 in -v time, the difference being the timestamp's own width.
+            val builder = ProcessBuilder(
+                "/system/bin/logcat", "-T", "1", "-v", "brief",
+                "-s", "$STATS_TAG:D", "$PROC_TAG:D", "*:S",
+            )
             builder.redirectErrorStream(true)
             val p = builder.start()
             process = p
             reading = true
-            DiagLog.i("voice: watching the assistant's log (pid ${runCatching { p.pid() }.getOrNull()}, since \"$since\")")
+            DiagLog.i("voice: watching the assistant's log")
             BufferedReader(InputStreamReader(p.inputStream)).use { input ->
                 var seen = 0
                 while (true) {
