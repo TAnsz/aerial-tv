@@ -9,6 +9,7 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import app.orchard.tv.guard.RevivalListener
@@ -86,6 +87,14 @@ object VoiceRemote {
     private val handler = Handler(Looper.getMainLooper())
     private var process: Process? = null
 
+    /**
+     * One sentence can produce the same instruction twice (the assistant logs it twice in the
+     * same millisecond), and two sentences said back to back are seconds apart. Anything inside
+     * this window with the same instruction is the same sentence.
+     */
+    private const val REPEAT_WINDOW_MS = 1_500L
+    private var lastInstruction: Pair<String, Long>? = null
+
     /** True once the log was opened; false when READ_LOGS is missing, for the diagnostics report. */
     @Volatile
     var reading = false
@@ -150,6 +159,13 @@ object VoiceRemote {
     private fun handle(line: String) {
         val opt = OPT.find(line) ?: return
         val action = opt.groupValues[1]
+        // The assistant logs the same instruction twice in the same millisecond (measured: two
+        // identical lines at 22:59:26.203 for one "下一集"). Without this, one sentence would
+        // skip two episodes.
+        val now = SystemClock.elapsedRealtime()
+        val last = lastInstruction
+        if (last != null && last.first == action && now - last.second < REPEAT_WINDOW_MS) return
+        lastInstruction = action to now
         handler.post { send(action) }
     }
 
