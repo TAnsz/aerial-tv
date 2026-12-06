@@ -27,17 +27,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Chinese to interpret here:
  *
  * ```
- * =vc=aam=, opt: PAUSE_PLAYING
- * =vc=aam=, opt: RESUME_PLAYING
- * =vc=aam=, opt: NEXT_EPISODE
- * =vc=aam=, opt: PREVIOUS_EPISODE
- * =vc=aam=, opt: SEEK_TO_RELATIVE_POS  detail: |relativePostionInMillis|20000
+ * handleOperate, opt: PAUSE_PLAYING, detail:
+ * handleOperate, opt: NEXT_EPISODE, detail:
+ * handleOperate, opt: SEEK_TO_RELATIVE_POS, detail: |relativePostionInMillis|20000
  * ```
  *
  * Verified on a Redmi A Pro 75 2026 (MiTV-ASSU0, Android 14, HyperOS TV OS3.0.116.0): saying
- * 暂停 / 继续播放 / 快进 / 下一集 produced exactly those lines, each followed by `RESULT_FAIL`
- * and `not hit app processor`. So the instruction is read from the log and the matching media key
- * is sent, which Android delivers to the media button session -- the player the viewer is watching.
+ * 暂停 / 继续播放 / 快进 / 下一集 produced exactly those lines. So the instruction is read from
+ * the log and the matching media key is sent, which Android delivers to the media button session
+ * -- the player the viewer is watching.
  *
  * The assistant does not check that anything is playing before it says "好的"; a key sent with no
  * player would land nowhere, and one sent while another app plays music would stop that music.
@@ -63,9 +61,8 @@ object VoiceRemote {
      *                                          detail: |relativePostionInMillis|20000
      * ```
      *
-     * The short one is used: it appears first, it carries the same instruction, and being short
-     * it survives logcat's compact formats (the statistics line is ~900 bytes of JSON and a
-     * compact format can cut it before the `opt:`).
+     * The short one is used: it appears first and carries the same instruction, so a key goes out
+     * at once rather than 1.5 s later.
      */
     private const val VOICE_LOG_MARK = "app=proc="
 
@@ -122,19 +119,6 @@ object VoiceRemote {
     @Volatile
     private var pendingAction: String? = null
 
-    /** True once the log was opened; false when READ_LOGS is missing, for the diagnostics report. */
-    @Volatile
-    var reading = false
-        private set
-
-    /** The last instruction that was carried out, and the last one that was dropped and why. */
-    @Volatile
-    var lastSent = ""
-        private set
-    @Volatile
-    var lastDropped = ""
-        private set
-
     /**
      * Starts following the assistant's log once, for the life of the process. Safe to call from
      * anywhere and more than once; only the first call starts it.
@@ -150,15 +134,10 @@ object VoiceRemote {
 
     private fun follow(context: Context) {
         try {
-            // Same shape as the channel assistant that works on Xiaomi TVs: an explicit tag
-            // filter (-s) and -T 1, which starts from the newest line and then follows.
-            //
-            // The filter is what makes it work. Without it the child sat with utime 0 on
-            // MiTV-ASSU0 and read not one byte, while the identical command in a shell read
-            // thousands of lines in the same seconds; nothing else about the call differed.
-            //
-            // -v brief keeps the whole line: measured 1222 bytes for the statistics report
-            // against 1241 in -v time, the difference being the timestamp's own width.
+            // -T 1 starts from the newest line and then follows, so a sentence spoken before
+            // Aerial started cannot fire a key. -s keeps the assistant's other lines out, and
+            // -v brief keeps the line whole (measured: the statistics report is 1222 bytes here
+            // against 1241 in -v time, the difference being the timestamp's own width).
             val builder = ProcessBuilder(
                 "/system/bin/logcat", "-T", "1", "-v", "brief",
                 "-s", "$STATS_TAG:D", "$PROC_TAG:D", "*:S",
@@ -166,15 +145,10 @@ object VoiceRemote {
             builder.redirectErrorStream(true)
             val p = builder.start()
             process = p
-            reading = true
             DiagLog.i("voice: watching the assistant's log")
             BufferedReader(InputStreamReader(p.inputStream)).use { input ->
-                var seen = 0
                 while (true) {
                     val line = input.readLine() ?: break
-                    // Counted so the diagnostics can tell "the log was never readable" from
-                    // "readable but this sentence was not in it".
-                    if (++seen % 500 == 0) DiagLog.i("voice: $seen log lines read so far")
                     // Two lines matter, and they arrive in this order:
                     //   =vc=app=proc=       short, the instruction and its amount -- acts at once
                     //   =vc=nlp=stats=util= long JSON, and the only one with what was said
@@ -188,12 +162,10 @@ object VoiceRemote {
             }
         } catch (t: Throwable) {
             // No READ_LOGS, or no logcat on this firmware: the TV works as it always did.
-            reading = false
             Log.i(TAG, "the assistant's log is not readable (${t.javaClass.simpleName}); voice control off")
             DiagLog.i("voice: the assistant's log is not readable (${t.javaClass.simpleName})")
         } finally {
             running.set(false)
-            reading = false
             process?.destroy()
             process = null
         }
@@ -236,12 +208,10 @@ object VoiceRemote {
         val keyCode = keyFor(action) ?: return
         val target = target(action)
         if (target == null) {
-            lastDropped = "$action: no player"
             Log.i(TAG, "voice: $action, nothing playing; no key sent")
             DiagLog.i("voice: $action, nothing playing; no key sent")
             return
         }
-        lastSent = action
         Log.i(TAG, "voice: $action -> $keyCode for ${target.packageName}")
         DiagLog.i("voice: $action -> key $keyCode for ${target.packageName}")
         key(keyCode)
