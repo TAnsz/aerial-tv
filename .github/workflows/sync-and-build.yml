@@ -193,11 +193,13 @@ jobs:
         run: |
           TAG="${{ steps.ver.outputs.tag }}"
           VARIANT="${{ inputs.variant || 'standard' }}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          # --repo: the merge step above adds pengchujin/aerial-tv as "upstream", and gh resolves
+          # the repository from the remotes, which picked that one and got 403 on its assets.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "release $TAG exists; uploading the asset over it"
-            gh release upload "$TAG" "release/aerial-${VARIANT}.apk" --clobber
+            gh release upload "$TAG" "release/aerial-${VARIANT}.apk" --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" "release/aerial-${VARIANT}.apk" \
+            gh release create "$TAG" "release/aerial-${VARIANT}.apk" --repo "$GITHUB_REPOSITORY" \
               --title "Aerial ${{ steps.ver.outputs.name }} (com.ts.launcher)" \
               --notes "Aerial ${{ steps.ver.outputs.name }} built for the Xiaomi com.ts.launcher fork (aerial-tv issue #901). Synced from upstream $(git rev-parse --short HEAD).
 
@@ -205,4 +207,4 @@ jobs:
 
           In-app updates read this release: Aerial checks \`$TAG\` here and downloads \`aerial-${VARIANT}.apk\`."
           fi
-          gh release view "$TAG" --json tagName,url,assets --jq '.tagName, .url, (.assets[]|.name)'
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,url,assets --jq '.tagName, .url, (.assets[]|.name)'
