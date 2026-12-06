@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -194,10 +195,13 @@ object VoiceRemote {
         if (text != null) intent.putExtra("text", text)
         // startService first: both of these services already run, so this only hands them an
         // instruction. startForegroundService would demand startForeground() within five seconds
-        // from a service that may not call it, which is a crash rather than a fallback.
+        // from a service that may not call it, which is a crash rather than a fallback. It is
+        // also Android 8 (API 26), and Aerial runs on 5.0.
         runCatching { context.startService(intent) }.onFailure {
-            runCatching { context.startForegroundService(intent) }.onFailure { t ->
-                Log.i(TAG, "voice: could not reach the assistant (${t.javaClass.simpleName})")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching { context.startForegroundService(intent) }.onFailure { t ->
+                    Log.i(TAG, "voice: could not reach the assistant (${t.javaClass.simpleName})")
+                }
             }
         }
     }
