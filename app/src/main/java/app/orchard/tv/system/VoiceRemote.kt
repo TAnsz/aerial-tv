@@ -52,6 +52,11 @@ object VoiceRemote {
     /** The assistant's tag for the line that carries the resolved instruction. */
     private const val VOICE_LOG_MARK = "nlp=stats=util"
 
+    /** The assistant's package, and the two components this talks to. */
+    private const val ASSISTANT_PACKAGE = "com.xiaomi.voicecontrol"
+    private const val VOICE_SERVICE = "com.xiaomi.voicecontrol/.VoiceControlService"
+    private const val TTS_SERVICE = "com.xiaomi.voicecontrol/.fullduplex.FullDuplexDebugService"
+
     private val OPT = Regex(
         "opt: (PAUSE_PLAYING|RESUME_PLAYING|NEXT_EPISODE|PREVIOUS_EPISODE|SEEK_TO_RELATIVE_POS" +
             "|SEEK_TO_POSITION|FAST_FORWARD|REWIND|STOP_PLAYING)\\b",
@@ -144,6 +149,57 @@ object VoiceRemote {
         Log.i(TAG, "voice: $action -> $keyCode for ${target.packageName}")
         DiagLog.i("voice: $action -> key $keyCode for ${target.packageName}")
         key(keyCode)
+        // The assistant's own reply is about to say it cannot do this, which is no longer true.
+        // Silence it and answer in its voice instead, once the key has been taken.
+        handler.postDelayed({ takeOverSpeech(action) }, 350)
+    }
+
+    /**
+     * Replaces the assistant's "暂时不支持" with the answer that matches what was done.
+     *
+     * It starts speaking its refusal about a second after the instruction, so the line it is
+     * saying has to be cut first: STOPSPEAKING reaches the service's StopSpeakingHandler, which
+     * stops the TTS stream outright (measured on MiTV-ASSU0: "stopTts ... stopDirectly: true").
+     * HIDE_SEARCH_WINDOW takes the card down with it.
+     *
+     * Then the same service speaks our line through PLAY_TTS, whose extra is `text`. That is the
+     * assistant's own voice, so the viewer hears one answer rather than two.
+     */
+    private fun takeOverSpeech(action: String) {
+        val context = appContext ?: return
+        val reply = replyFor(action) ?: return
+        sendToAssistant(context, "com.xiaomi.mitv.voice.STOPSPEAKING", null, VOICE_SERVICE)
+        sendToAssistant(context, "com.xiaomi.mitv.voice.HIDE_SEARCH_WINDOW", null, VOICE_SERVICE)
+        // A moment after the stop, or the two race and the refusal is spoken over the reply.
+        handler.postDelayed({
+            sendToAssistant(context, "com.xiaomi.voicecontrol.PLAY_TTS", reply, TTS_SERVICE)
+        }, 250)
+    }
+
+    /** What to say back, or null to leave the assistant's own reply alone. */
+    private fun replyFor(action: String): String? = when (action) {
+        "PAUSE_PLAYING" -> "已暂停"
+        "RESUME_PLAYING" -> "继续播放"
+        "NEXT_EPISODE" -> "下一集"
+        "PREVIOUS_EPISODE" -> "上一集"
+        "SEEK_TO_RELATIVE_POS", "FAST_FORWARD", "SEEK_TO_POSITION" -> "已快进"
+        "REWIND" -> "已快退"
+        "STOP_PLAYING" -> "已停止"
+        else -> null
+    }
+
+    private fun sendToAssistant(context: Context, action: String, text: String?, component: String) {
+        val intent = android.content.Intent(action)
+            .setComponent(ComponentName(ASSISTANT_PACKAGE, component))
+        if (text != null) intent.putExtra("text", text)
+        // startService first: both of these services already run, so this only hands them an
+        // instruction. startForegroundService would demand startForeground() within five seconds
+        // from a service that may not call it, which is a crash rather than a fallback.
+        runCatching { context.startService(intent) }.onFailure {
+            runCatching { context.startForegroundService(intent) }.onFailure { t ->
+                Log.i(TAG, "voice: could not reach the assistant (${t.javaClass.simpleName})")
+            }
+        }
     }
 
     /** The key one instruction means, or null for an instruction this does not handle. */
