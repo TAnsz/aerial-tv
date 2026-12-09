@@ -102,6 +102,9 @@ object VoiceTuning {
     fun set(context: Context, key: String, value: Long) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong(key, value).apply()
-        DiagLog.i("voice tuning: $key = ${get(context, key)}")
+        // The value that was written, not what get() clamps it to: get() bounds 10..1200 for the
+        // two timings, and TRIGGER is a choice between two values (0 and 1) that would otherwise
+        // read back as 10 and look like the write failed.
+        DiagLog.i("voice tuning: $key = $value")
     }
 }
