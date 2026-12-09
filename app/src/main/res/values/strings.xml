@@ -217,6 +217,10 @@
     <string name="cc_update_failed_older">The website does not have a newer version yet. Try again in a while.</string>
     <string name="cc_self_compile">Make Aerial Smoother</string>
     <string name="st_pin">Parental PIN</string>
+    <string name="st_voice">Voice control</string>
+    <string name="st_voice_hint">Cut the assistant off at the playback instruction it works out, or 84 ms earlier at the words it recognised. The words path can also cut a sentence that was not an instruction.</string>
+    <string name="st_voice_instruction">Instruction</string>
+    <string name="st_voice_words">Words</string>
     <string name="st_pin_off">Off</string>
     <string name="st_pin_on">On</string>
     <string name="st_pin_hint">Asked before TV settings open and before hidden apps come back.</string>

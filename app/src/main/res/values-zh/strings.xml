@@ -216,6 +216,10 @@
     <string name="cc_update_failed_older">官网上的版本还不比这台电视上的新，过一会儿再试。</string>
     <string name="cc_self_compile">让 Aerial 更流畅</string>
     <string name="st_pin">家长密码</string>
+    <string name="st_voice">语音控制</string>
+    <string name="st_voice_hint">在识别出播放指令时打断小爱，或者提前 84 毫秒在听到原话时就打断。按原话打断时，不是播放指令的话也可能被打断。</string>
+    <string name="st_voice_instruction">指令</string>
+    <string name="st_voice_words">原话</string>
     <string name="st_pin_off">关闭</string>
     <string name="st_pin_on">开启</string>
     <string name="st_pin_hint">打开电视设置、把隐藏的 App 加回来之前，要先输入密码。</string>

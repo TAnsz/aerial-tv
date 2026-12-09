@@ -21,6 +21,21 @@ import android.content.Context
 object VoiceTuning {
     private const val PREFS = "voice_tuning"
 
+    /**
+     * The application context, for the settings sheet.
+     *
+     * The sheet has no reason to thread one through; the two places that read these values
+     * (VoiceRemote and Diagnostics) already have one and keep using it. This is only so the
+     * switch in Control Center can read and write without a Context parameter everywhere.
+     */
+    @Volatile
+    private var app: Context? = null
+
+    /** Called once from AerialSettings.init, next to where the other settings take their context. */
+    fun attach(context: Context) {
+        app = context.applicationContext
+    }
+
     /** The delay before the reply is asked for, after the assistant has been stopped. */
     const val REPLY_DELAY = "voice_reply_delay"
     /** How often the file the shell reader writes is looked at. */
@@ -84,6 +99,25 @@ object VoiceTuning {
                 .getLong(TRIGGER, TRIGGER_INSTRUCTION)
         }.getOrDefault(TRIGGER_INSTRUCTION)
         return if (stored == TRIGGER_WORDS) TRIGGER_WORDS else TRIGGER_INSTRUCTION
+    }
+
+    /** The trigger that is set now, for the settings sheet. */
+    fun trigger(): Long = trigger(app)
+
+    /**
+     * Records the trigger, and says whether it changed.
+     *
+     * Separate from [set] on purpose: [set] bounds the value to 10..1200, which is right for the
+     * two timings and would turn a choice of 1 into 10.
+     */
+    fun chooseTrigger(words: Boolean): Boolean {
+        val context = app ?: return false
+        val wanted = if (words) TRIGGER_WORDS else TRIGGER_INSTRUCTION
+        if (trigger(context) == wanted) return false
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(TRIGGER, wanted).apply()
+        DiagLog.i("voice tuning: $TRIGGER = $wanted (${if (words) "words" else "instruction"})")
+        return true
     }
 
     /** The value to run on, or the default when nothing has been set. */

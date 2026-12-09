@@ -74,6 +74,7 @@ import app.orchard.tv.BuildConfig
 import app.orchard.tv.WallpaperFocus
 import app.orchard.tv.R
 import app.orchard.tv.system.HomeStatus
+import app.orchard.tv.system.VoiceTuning
 import app.orchard.tv.update.Updates
 import app.orchard.tv.guard.HomeGuardService
 import app.orchard.tv.settings.AerialSettings
@@ -400,6 +401,17 @@ fun WallpaperSheet(
                         listOf(true to R.string.ss_back_on, false to R.string.ss_back_off),
                         AerialSettings.backStartsScreensaver, AerialSettings::chooseBackStartsScreensaver,
                     )
+                }
+
+                Spacer(Modifier.height(22.dp))
+                // Shown whether or not the TV has Shizuku. A TV without it still runs everything
+                // else, and hiding the row would leave the viewer with no way to tell why voice
+                // does nothing -- the About group is where the reason is spelled out.
+                SectionTitle(R.string.st_voice)
+                Group(stringResource(R.string.st_voice_hint)) { note ->
+                    SettingRow(R.string.st_voice, null, note, first = true) {
+                        VoiceTriggerChoice()
+                    }
                 }
 
                 Spacer(Modifier.height(22.dp))
@@ -739,6 +751,36 @@ private fun PinChoice(onPin: (on: Boolean) -> Unit) {
                 if (AerialSettings.pinSet != on) onPin(on)
             }
         }
+    }
+}
+
+/**
+ * Which log line starts the cut, as a choice between two chips.
+ *
+ * The value is a preference VoiceRemote reads on every sentence, so switching here takes effect
+ * on the next thing the viewer says -- nothing has to be restarted, and nothing is read at rest.
+ *
+ * Recomposition is driven by a local state, not by the preference: reading a preference during
+ * composition does not make Compose re-run when it changes, so the chips would stay on whatever
+ * they showed first.
+ */
+@Composable
+private fun VoiceTriggerChoice() {
+    val context = LocalContext.current
+    var words by remember { mutableStateOf(VoiceTuning.trigger(context) == VoiceTuning.TRIGGER_WORDS) }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        listOf(false to R.string.st_voice_instruction, true to R.string.st_voice_words)
+            .forEachIndexed { index, (choice, label) ->
+                Chip(
+                    stringResource(label), on = words == choice,
+                    rowStart = index == 0, rowEnd = index == 1,
+                ) {
+                    if (words != choice) {
+                        words = choice
+                        VoiceTuning.chooseTrigger(choice)
+                    }
+                }
+            }
     }
 }
 

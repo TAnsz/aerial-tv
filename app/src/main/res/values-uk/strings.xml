@@ -209,6 +209,10 @@
     <string name="cc_update_failed_older">Новішої версії на сайті ще немає. Повторіть спробу пізніше.</string>
     <string name="cc_self_compile">Зробити Aerial плавнішим</string>
     <string name="st_pin">Батьківський PIN-код</string>
+    <string name="st_voice">Голосове керування</string>
+    <string name="st_voice_hint">Переривати асистента за розпізнаною командою відтворення або на 84 мс раніше — за розпізнаними словами. За словами може перерватися й фраза, що не була командою.</string>
+    <string name="st_voice_instruction">Команда</string>
+    <string name="st_voice_words">Слова</string>
     <string name="st_pin_off">Вимк.</string>
     <string name="st_pin_on">Увімк.</string>
     <string name="st_pin_hint">Запитується перед відкриттям налаштувань телевізора та перед поверненням прихованих застосунків.</string>

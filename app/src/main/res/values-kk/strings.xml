@@ -209,6 +209,10 @@
     <string name="cc_update_failed_older">Сайтта әзірге жаңа нұсқа жоқ. Кейінірек қайталап көріңіз.</string>
     <string name="cc_self_compile">Aerial жұмысын тегістеу</string>
     <string name="st_pin">Ата-аналық PIN-код</string>
+    <string name="st_voice">Дауыспен басқару</string>
+    <string name="st_voice_hint">Көмекшіні танылған ойнату командасы бойынша немесе 84 мс бұрын — танылған сөздер бойынша тоқтату. Сөздер бойынша команда болмаған сөйлем де тоқтатылуы мүмкін.</string>
+    <string name="st_voice_instruction">Команда</string>
+    <string name="st_voice_words">Сөздер</string>
     <string name="st_pin_off">Өшірулі</string>
     <string name="st_pin_on">Қосулы</string>
     <string name="st_pin_hint">Теледидар параметрлерін ашар алдында және жасырын қолданбаларды қайтарар алдында сұралады.</string>

@@ -239,6 +239,9 @@ object AerialSettings {
         if (started) return
         started = true
         app = context.applicationContext
+        // The voice switch in Control Center reads and writes its own preferences; it takes the
+        // context here so the sheet does not have to thread one through.
+        app.orchard.tv.system.VoiceTuning.attach(app)
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         chosenFocusStyle = FocusStyle.of(prefs.getString("focus_style", null))
         pinnedSources = prefs.getStringSet("pinned_sources", null)?.toSet() ?: emptySet()
