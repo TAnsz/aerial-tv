@@ -1,0 +1,134 @@
+name: Build Aerial (com.ts.launcher)
+
+# Builds the Xiaomi "backdoor launcher" variant of Aerial: applicationId com.ts.launcher,
+# code namespace app.orchard.tv. See aerial-tv issue #901 and tools/install-ts.sh.
+#
+# The APK is signed with the key in the repository secrets, so builds can update an installed
+# copy in place. Without the secrets the build still runs and produces a debug-signed APK.
+
+# Built on demand only. A push used to start a four-minute build, which meant either waiting for
+# one on every small edit or pushing several changes at once and still paying for the ones in
+# between. Starting it from the Actions tab, or with
+#   gh workflow run build-ts-launcher.yml
+# costs nothing while editing, and the run that is started is the one worth installing.
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: Which flavor to build
+        type: choice
+        options: [standard, guard]
+        default: standard
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: assemble ${{ github.event.inputs.variant || 'standard' }} release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/feat/ts-launcher' }}
+
+      # No setup-android step: GitHub's ubuntu-latest image already ships the Android SDK in
+      # ANDROID_HOME. android-actions/setup-android@v3 asks sdkmanager for the "tools" package,
+      # which no longer exists ("Failed to find package 'tools'"), and fails the job. Gradle
+      # downloads compileSdk 36 and the build-tools it needs by itself.
+      - name: Show Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME" || true
+
+      # build.gradle.kts reads local/signing.properties; without it the release build falls back
+      # to the debug key. The signing step below replaces that signature with the fork's own.
+      - name: Build APK
+        run: |
+          VARIANT="${{ github.event.inputs.variant || 'standard' }}"
+          # --daemon keeps the Kotlin/AGP warm between the two invocations this job makes, and
+          # --build-cache lets the setup-gradle cache above pay off. Both were off before, which
+          # is why every run cost the same four minutes whatever had changed.
+          ./gradlew --daemon --build-cache --parallel --console=plain "assemble${VARIANT^}Release"
+          mkdir -p unsigned-apk
+          # Only *release.apk: the flavor also writes an -aligned copy, and signing both doubles
+          # the step for a file nothing installs.
+          find app/build/outputs/apk -name '*release.apk' -exec cp {} unsigned-apk/ \;
+          ls -la unsigned-apk/
+
+      # Take whatever build-tools the runner image ships, and install one if it has none. apksigner
+      # lives in build-tools, so the signing step needs this resolved first.
+      - name: Pick build-tools version
+        id: bt
+        run: |
+          VER=$(ls "$ANDROID_HOME/build-tools" 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$VER" ]; then
+            echo "no build-tools on the image, installing 34.0.0"
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;34.0.0' >/dev/null
+            VER=34.0.0
+          fi
+          echo "build-tools: $VER"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      # apksigner directly rather than r0adkll/sign-android-release: that action signs a
+      # directory but reports a single `signedReleaseFile`, so a release run (two flavors) would
+      # upload one of them and silently lose the other. This also keeps the same build-tools
+      # version the verify step uses, which the action could not.
+      - name: Sign APK
+        id: sign
+        env:
+          KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+          ALIAS: ${{ secrets.ANDROID_ALIAS }}
+          STORE_PASS: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p signed
+          BT="$ANDROID_HOME/build-tools/${{ steps.bt.outputs.version }}"
+          if [ -z "$KEY" ]; then
+            # No key configured: ship the Gradle-signed (debug-key) APKs so the job is still
+            # useful for a fork without secrets. They install fresh, they cannot update an
+            # existing copy -- which is what the debug key means everywhere else here too.
+            echo "no signing key; keeping Gradle's signature"
+            cp unsigned-apk/*.apk signed/
+          else
+            echo "$KEY" | base64 -d > keystore.jks
+            for APK in unsigned-apk/*.apk; do
+              OUT="signed/$(basename "$APK")"
+              "$BT/apksigner" sign --ks keystore.jks --ks-key-alias "$ALIAS" \
+                --ks-pass "pass:$STORE_PASS" --key-pass "pass:$KEY_PASS" \
+                --out "$OUT" "$APK"
+            done
+            rm -f keystore.jks
+          fi
+          # The gate: everything shipped has to verify, and everything verify does has to be
+          # shipped. --print-certs put twenty lines of base64 in the log for no benefit, since
+          # the signer is the same key every run.
+          for APK in signed/*.apk; do
+            "$BT/apksigner" verify "$APK" && echo "verified: $(basename "$APK")"
+          done
+          ls -la signed/
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: aerial-ts-launcher-${{ github.event.inputs.variant || 'standard' }}
+          path: signed/*.apk
+          if-no-files-found: error
+          retention-days: 30
