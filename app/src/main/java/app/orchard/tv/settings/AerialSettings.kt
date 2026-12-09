@@ -11,6 +11,7 @@ import android.provider.Settings
 import app.orchard.tv.apps.IconLibrary
 import app.orchard.tv.guard.GuardSetup
 import app.orchard.tv.system.DeviceClass
+import app.orchard.tv.system.VoiceTuning
 import app.orchard.tv.wallpaper.AerialQuality
 import java.security.MessageDigest
 
@@ -241,7 +242,7 @@ object AerialSettings {
         app = context.applicationContext
         // The voice switch in Control Center reads and writes its own preferences; it takes the
         // context here so the sheet does not have to thread one through.
-        app.orchard.tv.system.VoiceTuning.attach(app)
+        VoiceTuning.attach(app)
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         chosenFocusStyle = FocusStyle.of(prefs.getString("focus_style", null))
         pinnedSources = prefs.getStringSet("pinned_sources", null)?.toSet() ?: emptySet()
