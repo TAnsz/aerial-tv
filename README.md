@@ -11,7 +11,7 @@
 基于 [Aerial](https://github.com/pengchujin/aerial-tv)（Android TV 桌面）修改，只加语音控制，桌面本身没有改动。<br>
 已在 **Redmi A Pro 75 2026（MiTV-ASSU0 / Amlogic / Android 14 / HyperOS TV OS3.0.116.0）** 上验证。
 
-**中文** · [踩过的坑](docs/VOICE-PITFALLS.md) · [ADB 守护](docs/ADB-GUARD.md) · [给 AI 的安装说明](docs/AI-AGENT.md)
+**中文** · [踩过的坑](docs/VOICE-PITFALLS.md) · [ADB 守护](docs/ADB-GUARD.md) · [给 AI 的安装说明](docs/AI-AGENT.md) · [跟进上游](docs/UPSTREAM.md)
 
 </div>
 
@@ -333,6 +333,7 @@ adb shell am broadcast -a app.orchard.tv.CONFIG -n com.ts.launcher/app.orchard.t
 | `tools/fallback-shell/` | 不用 Shizuku 的备用方案（纯脚本） |
 | `docs/VOICE-PITFALLS.md` | 踩过的坑和弯路 |
 | `docs/ADB-GUARD.md` | ADB 守护、重启后自动恢复 |
+| `docs/UPSTREAM.md` | 怎么合并上游新版本 |
 | `docs/AI-AGENT.md` | 给 AI agent 的安装说明 |
 
 ---
