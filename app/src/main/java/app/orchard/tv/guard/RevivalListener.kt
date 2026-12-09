@@ -58,6 +58,10 @@ class RevivalListener : NotificationListenerService() {
         // The line docs/HANDOFF.md and the issues look for after a kill (logcat -s AerialGuard).
         Log.i("AerialGuard", "revived by the notification listener binding")
         trace("notification listener connected")
+        // The most reliable start after the firmware force-stops Aerial (standby on Xiaomi): the
+        // system rebinds this listener even for a stopped app. The assistant's log is watched from
+        // here too, so "暂停"/"下一集" work again without Aerial's Home having been opened.
+        app.orchard.tv.system.VoiceRemote.start(this)
         // Keep the quick path on wake. The delayed checks also cover a binding that did not
         // arrive after this write; none of the paths may touch credential storage while locked.
         if (GuardSetup.isUserUnlocked(this)) {

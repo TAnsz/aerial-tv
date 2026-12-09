@@ -73,6 +73,14 @@
         </intent>
     </queries>
 
+    <!-- What Shizuku asks the viewer to grant this app. The permission is declared by Shizuku
+         itself, so it is only referenced here. Without the grant voice control does nothing:
+         tools/voice/shizuku-grant.sh grants it over ADB, since this TV has no touchscreen to tap
+         a dialog on. See shizuku/ShizukuChannel.kt. It must sit outside <application>: a
+         <uses-permission> inside it is an AAPT error, not a warning. -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+
+
     <!-- largeHeap: up to Android 7 bitmaps live on the Java heap, and LeTV X3-55 Pro (Android 5.0.1)
          ran out of it drawing Home (issue #328). -->
     <application
@@ -127,6 +135,18 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_files" />
         </provider>
+
+        <!-- Shizuku's permission request travels over this provider. Without it the app never
+             receives the binder and the voice service can never be bound. The permission attribute
+             keeps ordinary apps from reading it; multiprocess="false" because the service it hands
+             out is started separately by Shizuku's own server, not from this process. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <receiver
             android:name=".guard.BootReceiver"
