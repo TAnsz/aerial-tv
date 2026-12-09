@@ -81,6 +81,7 @@ import app.orchard.tv.wallpaper.Wallpapers
 import app.orchard.tv.system.BootOpen
 import app.orchard.tv.system.CecSwitch
 import app.orchard.tv.system.DiagLog
+import app.orchard.tv.system.VoiceRemote
 import app.orchard.tv.system.FrameStats
 import app.orchard.tv.wallpaper.AerialFormats
 import app.orchard.tv.wallpaper.ScreensaverMode
@@ -230,6 +231,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null && reopenAsHome()) return
         WhaleyBoot.turnOffPowerLight(this)
+        // The assistant's resolved playback instruction reaches the player only through here; see
+        // VoiceRemote. Started once per process, harmless when Shizuku is absent.
+        VoiceRemote.start(this)
         startReal(savedInstanceState)
     }
 

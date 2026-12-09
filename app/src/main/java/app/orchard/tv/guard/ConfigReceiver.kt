@@ -14,6 +14,7 @@ import app.orchard.tv.system.SystemProbe
 import app.orchard.tv.update.Updates
 import app.orchard.tv.ui.components.DiagLayers
 import app.orchard.tv.ui.components.UhdCanvas
+import app.orchard.tv.system.VoiceTuning
 import app.orchard.tv.wallpaper.AerialQuality
 import app.orchard.tv.wallpaper.ScreensaverMode
 import app.orchard.tv.wallpaper.Wallpapers
@@ -180,6 +181,18 @@ class ConfigReceiver : BroadcastReceiver() {
         if (intent.getBooleanExtra("check_update", false)) {
             Updates.init(context)
             Updates.checkIfStale(force = true)
+        }
+        // ... --ei voice_reply_delay 250 --ei voice_poll_ms 50
+        //     (the voice timings; see VoiceTuning. They are tens of milliseconds apart and can
+        //      only be judged by ear on the TV, so they are set here rather than rebuilt)
+        for (key in listOf(VoiceTuning.REPLY_DELAY, VoiceTuning.POLL_MS)) {
+            if (intent.hasExtra(key)) VoiceTuning.set(context, key, intent.getIntExtra(key, 0).toLong())
+        }
+        // ... --ei voice_trigger 0|1   (0 = act on the instruction the assistant resolved, which
+        //     cannot be wrong; 1 = act on the words it recognised, 84 ms earlier but a misheard
+        //     sentence can then cut on something that was not an instruction. See VoiceTuning.)
+        if (intent.hasExtra(VoiceTuning.TRIGGER)) {
+            VoiceTuning.set(context, VoiceTuning.TRIGGER, intent.getIntExtra(VoiceTuning.TRIGGER, 0).toLong())
         }
         if (intent.hasExtra("keep_adb")) GuardSetup.setKeepAdb(context, intent.getBooleanExtra("keep_adb", false))
         // ... --ei adb_probe_port <port>   (verify the keep_adb toggle without closing a working

@@ -143,6 +143,15 @@ object Diagnostics {
         }
         appendLine("            wallpaper=${app.orchard.tv.wallpaper.Wallpapers.selectedId.substringBefore('/')} always_moves=${AerialSettings.wallpaperAlwaysMoves} quality=${AerialSettings.aerialQuality.key} weather=${AerialSettings.showWeather} saver_clock=${AerialSettings.screensaverClock} saver_caption=${AerialSettings.screensaverCaption}")
         runCatching { app.orchard.tv.ui.home.filmGlassReport(context) }.getOrNull()?.let { appendLine("            film glass $it") }
+        // Whether the Shizuku channel is up, and why not when it is not: that decides whether
+        // voice control reaches the assistant in a millisecond or spends 200 ms per am, or not
+        // at all.
+        val trigger = if (VoiceTuning.trigger(context) == VoiceTuning.TRIGGER_WORDS) "words" else "instruction"
+        appendLine(
+            "Voice       shizuku=${app.orchard.tv.shizuku.ShizukuChannel.status(context)}" +
+                " reply_delay=${VoiceTuning.get(context, VoiceTuning.REPLY_DELAY)}ms" +
+                " poll=${VoiceTuning.get(context, VoiceTuning.POLL_MS)}ms trigger=$trigger",
+        )
         runCatching { app.orchard.tv.weather.Weather.diagnostics() }.getOrNull()?.let { appendLine("Weather     $it") }
         appendLine("```")
 

@@ -15,9 +15,14 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.orchard.tv"
-        // Android 5.0. Compose 1.10 and later need 6.0, so the Compose BOM below stays on 1.9.
-        minSdk = 21
+        // Xiaomi's firmware only hands Home to a package name on its own list; com.ts.launcher is
+        // the one Redmi/Xiaomi HyperOS TV sets accept (aerial-tv issue #901). The code namespace
+        // stays app.orchard.tv, so every class, resource and preference path is unchanged.
+        applicationId = "com.ts.launcher"
+        // 24 (Android 7), not 21: this build carries the Shizuku client, and its library declares
+        // 24 in its own manifest (measured -- 23 fails the manifest merger, not a guess). The Lite
+        // module keeps minSdk 14 for the Android 4.x TVs it exists for and includes none of this.
+        minSdk = 24
         targetSdk = 34
         versionCode = 184
         versionName = "2.27"
@@ -81,6 +86,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        // Off by default since AGP 8. The AIDL file in src/main/aidl declares the interface the
+        // Shizuku service implements; without this the generated stub does not exist and nothing
+        // that refers to it compiles.
+        aidl = true
     }
     testOptions {
         unitTests.isIncludeAndroidResources = true
@@ -117,6 +126,17 @@ dependencies {
     implementation("androidx.media3:media3-database:1.8.1")
     // Phone setup page (a tiny LAN web server) and the QR code that opens it.
     implementation("org.nanohttpd:nanohttpd:2.3.1")
+
+    // The client half of Shizuku: binds a service that runs as shell (uid 2000), which is the only
+    // way an app can read the assistant's log on Android 13+ or reach its services without
+    // starting `am`. The "provider" artifact is what publishes the permission request; without it
+    // the request cannot be shown. See shizuku/ShizukuChannel.kt.
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+    // Needed for @Keep on the Shizuku user service, which R8 would otherwise strip: the class is
+    // loaded by name from Shizuku's own process. core-ktx brings it transitively, but the
+    // annotation is load-bearing here, so it is asked for outright.
+    compileOnly("androidx.annotation:annotation:1.9.1")
     implementation("com.google.zxing:core:3.5.3")
 }
 
