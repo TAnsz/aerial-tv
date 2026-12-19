@@ -29,9 +29,9 @@ enum class ScreensaverMode(val key: String) {
 
 /**
  * What is behind Home, as the full app's wallpaper/Wallpapers.kt with its ids, so the phone page
- * works the same: Bing's photo of the day ("daily:latest" follows the newest; the last eight are
- * kept), Aerial's built-in pictures ("grad:<key>"), the owner's photos from the phone
- * ("photo:<id>"; "photos:rotate" shows a different one each day). Lite has no moving wallpapers.
+ * works the same: Bing's photo of the day ("daily:latest" follows the newest; the last eight
+ * and the one selected by date are kept), Aerial's built-in pictures ("grad:<key>"), the owner's photos
+ * from the phone ("photo:<id>"; "photos:rotate" shows a different one each day). Lite has no moving wallpapers.
  *
  * Home's backdrop is baked once per picture at the screen's size, shaded, kept on disk; its frosted
  * copy makes the glass. Main thread for state; [load] and the fetches run on a background thread.
@@ -265,13 +265,12 @@ object Wallpapers {
                 val title = img.optString("title").ifBlank { copyright.substringBefore(" (").ifBlank { date } }
                 index.put(JSONObject().put("date", date).put("title", title).put("caption", copyright).put("start", img.optString("fullstartdate")))
             }
-            File(dailyDir, "index.json").writeText(index.toString())
-            val keep = (0 until index.length()).map { index.getJSONObject(it).getString("date") + ".jpg" }.toSet()
-            dailyDir.listFiles { f -> f.name.endsWith(".jpg") && f.name !in keep }?.forEach { it.delete() }
+            val selected = if (before == market) prefs.getString("selected", null) else null
+            val listChanged = writeDailyIndex(dailyDir, index, selected)
             prefs.edit().putLong("daily_checked", now).apply()
-            if (added) synchronized(thumbs) { thumbs.remove(LATEST_DAILY) }
+            if (added || listChanged) synchronized(thumbs) { thumbs.remove(LATEST_DAILY) }
             dailyFailed = false
-            added
+            added || listChanged
         }.onFailure { dailyFailed = true; Log.w(TAG, "daily photos unavailable", it) }.getOrDefault(false)
     }
 
@@ -322,11 +321,13 @@ object Wallpapers {
             while (longest / (sample * 2) >= 2560) sample *= 2
             val decoded = BitmapFactory.decodeFile(tmp.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
             val bmp = Images.upright(decoded, orientation)
-            val name = System.currentTimeMillis().toString(36)
-            FileOutputStream(File(photoDir, "$name.jpg")).use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-            bmp.recycle()
-            synchronized(thumbs) { thumbs.remove(ROTATE_PHOTOS) }
-            "photo:$name"
+            val id = try {
+                storePhoto(photoDir, tmp) { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            } finally {
+                bmp.recycle()
+            }
+            if (id != null) synchronized(thumbs) { thumbs.remove(ROTATE_PHOTOS) }
+            id
         } finally {
             tmp.delete()
         }

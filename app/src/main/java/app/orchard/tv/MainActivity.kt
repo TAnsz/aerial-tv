@@ -1,5 +1,6 @@
 package app.orchard.tv
 
+import app.orchard.tv.system.Receivers
 import android.app.ActivityOptions
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -83,6 +84,7 @@ import app.orchard.tv.system.CecSwitch
 import app.orchard.tv.system.DiagLog
 import app.orchard.tv.system.VoiceRemote
 import app.orchard.tv.system.FrameStats
+import app.orchard.tv.system.HisiliconTpvSources
 import app.orchard.tv.wallpaper.AerialFormats
 import app.orchard.tv.wallpaper.ScreensaverMode
 import app.orchard.tv.system.SystemScreensaver
@@ -180,7 +182,7 @@ class MainActivity : ComponentActivity() {
         val picture = Wallpapers.lockedBootBackdrop(this)?.takeIf { it.exists() }
             ?.let { runCatching { BitmapFactory.decodeFile(it.path) }.getOrNull() }
         window.setBackgroundDrawable(picture?.let { BitmapDrawable(resources, it) } ?: ColorDrawable(Color.BLACK))
-        ContextCompat.registerReceiver(this, unlocked, IntentFilter(Intent.ACTION_USER_UNLOCKED), ContextCompat.RECEIVER_EXPORTED)
+        Receivers.register(this, unlocked, IntentFilter(Intent.ACTION_USER_UNLOCKED), ContextCompat.RECEIVER_EXPORTED)
         // Unlocked between the check and the registration.
         if (GuardSetup.isUserUnlocked(this)) startReal(null)
     }
@@ -289,7 +291,9 @@ class MainActivity : ComponentActivity() {
         val fresh = savedInstanceState == null
         FontWarmup.start(this)
         val uhd = UhdCanvas.scale(this)
-        if (DiagLog.softLayer(this)) app.orchard.tv.ui.components.allowHardwareBitmaps = false
+        app.orchard.tv.ui.components.allowHardwareBitmaps =
+            Build.VERSION.SDK_INT >= 26 && Build.FINGERPRINT != "robolectric" &&
+                !DiagLog.softLayer(this) && DiagLog.hardwareBitmaps(this)
         Wallpapers.init(this)
         // A receiver may have started the wallpapers with the app's size; Home's window is the one.
         Wallpapers.fitScreen(this)
@@ -358,7 +362,7 @@ class MainActivity : ComponentActivity() {
             setContent(content = home)
         }
 
-        ContextCompat.registerReceiver(
+        Receivers.register(
             this, screenOnReceiver,
             IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) },
             ContextCompat.RECEIVER_NOT_EXPORTED,
@@ -367,7 +371,7 @@ class MainActivity : ComponentActivity() {
         // mounted, which on Sony KD-65X9088H came after the boot catch-up: they stayed off Home
         // until Aerial restarted (issue #1829). No package broadcast is sent for them, only this
         // one, so it is heard while Home exists, stopped or not. Protected: only the system sends it.
-        ContextCompat.registerReceiver(
+        Receivers.register(
             this, externalAppsReceiver,
             IntentFilter(Intent.ACTION_EXTERNAL_APPLICATIONS_AVAILABLE).apply { addAction(Intent.ACTION_EXTERNAL_APPLICATIONS_UNAVAILABLE) },
             ContextCompat.RECEIVER_EXPORTED,
@@ -554,6 +558,11 @@ class MainActivity : ComponentActivity() {
             DiagLog.i("$reason: opening ${intent.first}, what the TV starts on")
             BootOpen.noteOpened(this@MainActivity, again)
             openedAppSinceHome = true
+            // An app that is one of the TV's Homes as well, chosen to start on: opened on purpose,
+            // like its tile. China Mobile TBx1-2e (Hi3798MV320, Android 9): 未来电视 tv.icntv.ott is
+            // the system's Home, and the guard took it for the stock launcher and closed it at once
+            // (issue #2023).
+            if (pkg != null && pkg != packageName && isHomeApp(pkg)) HomeGuardService.allowStockLauncher(this@MainActivity)
             open(intent.second)
             if (again && id != null) nudgeVolumeAfterReopen()
         }
@@ -690,7 +699,7 @@ class MainActivity : ComponentActivity() {
         } else null
         DiagLog.i(
             "display ${m.widthPixels}x${m.heightPixels} ${m.densityDpi}dpi, canvas density ${canvasDensity(m)}, uhd ${UhdCanvas.scale(this)} (${UhdCanvas.why}); $modes; " +
-                "hwui ${systemProperty("debug.hwui.renderer")}, soft_layer=${DiagLog.softLayer(this)}, soft_clock=${DiagLog.softClock(this)} (gles ${DiagLog.glesMajor(this)}), saver_fade_offscreen=${DiagLog.saverFadeOffscreen(this)}",
+                "hwui ${systemProperty("debug.hwui.renderer")}, soft_layer=${DiagLog.softLayer(this)}, hw_bitmaps=${DiagLog.hardwareBitmaps(this)}, soft_clock=${DiagLog.softClock(this)} (gles ${DiagLog.glesMajor(this)}), saver_fade_offscreen=${DiagLog.saverFadeOffscreen(this)}",
         )
         val listener = ViewTreeObserver.OnDrawListener {
             draws++
@@ -1063,7 +1072,7 @@ class MainActivity : ComponentActivity() {
         }
         idleHandler.postDelayed({ GuardSetup.rebindIfStalled(appCtx) }, 5_000)
         vm.reloadIfPackagesChanged()
-        ContextCompat.registerReceiver(
+        Receivers.register(
             this, packageReceiver,
             IntentFilter().apply {
                 addAction(Intent.ACTION_PACKAGE_ADDED)
@@ -1074,7 +1083,7 @@ class MainActivity : ComponentActivity() {
             },
             ContextCompat.RECEIVER_EXPORTED,
         )
-        ContextCompat.registerReceiver(
+        Receivers.register(
             this, volumeReceiver,
             // Mute changes too: Sony BRAVIA VH21 (Android 12) mutes music at power-on and its
             // audio output service unmutes it a while later with no volume change, and Control
@@ -1083,7 +1092,7 @@ class MainActivity : ComponentActivity() {
             IntentFilter("android.media.VOLUME_CHANGED_ACTION").apply { addAction("android.media.STREAM_MUTE_CHANGED_ACTION") },
             ContextCompat.RECEIVER_EXPORTED,
         )
-        ContextCompat.registerReceiver(
+        Receivers.register(
             this, dayReceiver,
             IntentFilter().apply {
                 addAction(Intent.ACTION_DATE_CHANGED)
@@ -1131,7 +1140,7 @@ class MainActivity : ComponentActivity() {
         CecSwitch.register(this)
         if (!minuteReceiverOn) {
             // TIME_TICK is a protected system broadcast; it is only delivered to registered receivers.
-            ContextCompat.registerReceiver(this, minuteReceiver, IntentFilter(Intent.ACTION_TIME_TICK), ContextCompat.RECEIVER_NOT_EXPORTED)
+            Receivers.register(this, minuteReceiver, IntentFilter(Intent.ACTION_TIME_TICK), ContextCompat.RECEIVER_NOT_EXPORTED)
             minuteReceiverOn = true
         }
         KidsWatch.homeInFront = true
@@ -1276,6 +1285,7 @@ class MainActivity : ComponentActivity() {
             // brought Aerial back 0.2 s after the tile opened it (MiTV-MFFU0, issue #1918, the
             // reporter's log; MiTV-MFTR0 the same). Opened on purpose, like PatchWall's own tile.
             if (app.shortcut != null) allowInputThroughHome(app.launchIntent())
+            if (HisiliconTpvSources.open(this, app.launchIntent())) return
             if (HisenseSources.open(this, app.launchIntent())) return
             startActivity(settingsLaunchIntent(this, app.launchIntent()), options)
         } catch (e: Exception) {
@@ -1331,7 +1341,7 @@ class MainActivity : ComponentActivity() {
      * coocaa.intent.category.MYAPP_DISMISS).
      */
     private fun startStockDirectly(app: AppEntry): Boolean {
-        // Coocaa firmware from Android 13 only. On every other TV a failed stock-launcher start
+        // Coocaa firmware from Android 12 only. On every other TV a failed stock-launcher start
         // used to end there; trying the component once more with MAIN alone would change what those
         // TVs do, so keep the extra attempt behind the same check bringBackIntent() uses.
         if (!hidesStandardTasks(this)) return false
@@ -1356,6 +1366,7 @@ class MainActivity : ComponentActivity() {
 
     private fun open(intent: Intent) {
         FilmAfterInput.noteOpened(this, intent)
+        if (HisiliconTpvSources.open(this, intent)) return
         if (intent.hasExtra("inputSrc")) allowInputThroughHome(intent)
         // Older Konka: the input first, then its page, which only shows what is on (issue #710).
         if (KonkaSources.needsSwitch(intent)) {
@@ -1515,7 +1526,7 @@ class MainActivity : ComponentActivity() {
          * root tasks, and Aerial started as Home showed and took keys at once. Where Aerial is not the
          * system's Home the category stays off: it made the system open a second, home-type task with
          * a fresh MainActivity every time (Xiaomi MiTV-MFTR0, 1.11). Only on Coocaa firmware from
-         * Android 13 ([hidesStandardTasks]): other TVs with Aerial as their Home keep the start they had.
+         * Android 12 ([hidesStandardTasks]): other TVs with Aerial as their Home keep the start they had.
          */
         fun bringBackIntent(context: Context): Intent {
             val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
@@ -1541,11 +1552,14 @@ class MainActivity : ComponentActivity() {
                 runCatching { context.packageManager.getPackageInfo("com.jmgo.launcher", 0) }.isSuccess
 
         /**
-         * Coocaa firmware (com.tianci.system) from Android 13, where a standard task's surface can stay
-         * hidden (see [bringBackIntent]). Seen on Skyworth 8R734_A7HP and 8R721_A5FP (titanite, PR #992).
+         * Coocaa firmware (com.tianci.system) from Android 12, where a standard task's surface can stay
+         * hidden (see [bringBackIntent]). Seen on Skyworth 8R734_A7HP and 8R721_A5FP (titanite,
+         * Android 13, PR #992), and on 85A6F Ultra 8H723_A6FU (Android 12, issue #1933): the window
+         * stayed visible=false / NOT_VISIBLE after the boot start and every Home press, and the
+         * reporter's `am start -c HOME -p app.orchard.tv -f 0x10200000` showed it and took keys at once.
          */
         internal fun hidesStandardTasks(context: Context): Boolean =
-            Build.VERSION.SDK_INT >= 33 &&
+            Build.VERSION.SDK_INT >= 31 &&
                 runCatching { context.packageManager.getPackageInfo("com.tianci.system", 0) }.isSuccess
 
         /**

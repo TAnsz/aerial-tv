@@ -251,11 +251,13 @@ fun VideoWallpaper(
      * server (TCL's extractor, issue #1188). The film's poster last, so the picture is at least the
      * film that played (issue #1158).
      */
-    suspend fun frameOf(film: String, at: Long, held: Boolean): Pair<Bitmap, Long>? {
+    suspend fun frameOf(film: String, at: Long, held: Boolean, decode: Boolean = true): Pair<Bitmap, Long>? {
         val w = surface?.width?.takeIf { it > 0 } ?: Wallpapers.screenW
         val h = surface?.height?.takeIf { it > 0 } ?: Wallpapers.screenH
         // The copy is the whole film squeezed to the view's size: only where that is the screen's shape.
         if (held && screenShaped(shape?.shape ?: 0f)) surface?.let { copyFrame(it) }?.let { return it to at }
+        // No decoder of Aerial's own behind an app: see letGo.
+        if (!decode) return if (held) null else withContext(Dispatchers.IO) { Wallpapers.videoPoster(film, w, h) }?.let { it to at }
         keyFrameOfVideo(context, film, at, w, h)?.let { return it }
         return withContext(Dispatchers.IO) {
             (if (held || fileFramesJam(context)) null else fileFrame(context, film, at, w, h))?.let { it to at }
@@ -281,9 +283,32 @@ fun VideoWallpaper(
         val spot = Wallpapers.videoSpot()
         if (spot?.first == film && kotlin.math.abs(spot.second - at) < SAME_SPOT_MS) return
         catchUp?.cancel()
+        // Not behind an app: a key frame read from the file starts a decoder of Aerial's while the
+        // app starts its own. On MiTV4-ANSM0 (Amlogic, Android 6) with an owner's video, AirPlay
+        // mirroring froze on its first frame (I/O/D 72/6/0) or the whole TV hung, while the aerial
+        // film was fine; with nothing decoded behind the app the mirror played (issue #2011, two
+        // reporters' logs, one of them tried this on that TV). The picture catches up when Home is
+        // in sight again (catchUpOnReturn).
+        if (behindAppNow) return
         catchUp = scope.launch {
             frameOf(film, at, held = false)?.let { (frame, moment) ->
                 Wallpapers.useLiveFrame(frame, film, moment, wanted = { player == null })
+            }
+        }
+    }
+
+    /**
+     * Back on Home after letGo behind an app, where no frame was read: the picture catches up to
+     * where the film stopped now. Not where the film opens at once from that spot anyway.
+     */
+    fun catchUpOnReturn() {
+        val (film, at) = Wallpapers.videoLeftSpot() ?: return
+        if (AerialSettings.wallpaperAlwaysMoves || catchUp?.isActive == true) return
+        val spot = Wallpapers.videoSpot()
+        if (spot?.first == film && kotlin.math.abs(spot.second - at) < SAME_SPOT_MS) return
+        catchUp = scope.launch {
+            frameOf(film, at, held = false)?.let { (frame, moment) ->
+                Wallpapers.useLiveFrame(frame, film, moment, wanted = { player == null && keepNow })
             }
         }
     }
@@ -294,14 +319,21 @@ fun VideoWallpaper(
      * one from an earlier stop, which showed through the app's opening as a flash, and came back
      * on return before this moment's caught up (Xiaomi MiTV-MFFU0, Android 14, one of the owner's
      * videos; issue #891, the reporter's log: the frame of where it was came 0.4-0.6 s after the
-     * pause, behind the app). False when no frame came within LEAVE_FRAME_MS: let go as before.
+     * pause, behind the app). False when no frame came within LEAVE_HELD_MS: let go as before.
+     * Not the 2.5 s the aerial film waits: the paused player holds its hardware decoder all that
+     * time, and an app opening with a decoder of its own met it. AirPlay mirroring started its
+     * decoder 1 s after the pause while a 1.7 s copy still held the film's, and the mirror stayed
+     * black (Xiaomi MiTV-MFFU0, MT9655, issue #1962); on MiTV4-ANSM0 (Amlogic, Android 6, no
+     * PixelCopy) the key frame was read beside the held decoder and the mirror froze (#2011).
      */
     suspend fun leaveOnPicture(p: ExoPlayer): Boolean {
         p.pause()
         val film = p.currentMediaItem?.mediaId ?: return false
         val at = p.currentPosition
         val started = android.os.SystemClock.elapsedRealtime()
-        val frame = withTimeoutOrNull(LEAVE_FRAME_MS) { frameOf(film, at, held = true) } ?: return false
+        // A copy of the surface only: a key frame read beside the held decoder is a second one, which
+        // froze the mirror on MiTV4-ANSM0 (no PixelCopy before Android 7, issue #2011).
+        val frame = withTimeoutOrNull(LEAVE_HELD_MS) { frameOf(film, at, held = true, decode = false) } ?: return false
         Wallpapers.showLiveFrame(frame.first)
         cover.snapTo(0f)
         release()
@@ -388,7 +420,10 @@ fun VideoWallpaper(
     LaunchedEffect(keep) {
         if (!keep && !play && player != null && cover.value == 0f) letGo()
         // Home in sight again: on the screensaver's last picture, if one of these videos played there.
-        if (keep && player == null) VideoSaverFrames.apply()
+        if (keep && player == null) {
+            VideoSaverFrames.apply()
+            catchUpOnReturn()
+        }
     }
     DisposableEffect(Unit) { onDispose { release() } }
 
@@ -502,3 +537,6 @@ private const val CATCH_UP_WAIT_MS = 1_500L
 
 /** The picture's spot is near enough where the film was let go: no catching up. */
 private const val SAME_SPOT_MS = 1_500L
+
+/** How long a video wallpaper holds its decoder for its frame on the way into an app. */
+private const val LEAVE_HELD_MS = 700L

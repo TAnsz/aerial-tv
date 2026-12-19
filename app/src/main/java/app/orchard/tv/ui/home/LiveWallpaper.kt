@@ -173,10 +173,15 @@ fun LiveWallpaper(
     live: LiveFilm,
 ) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
     var surface by remember { mutableStateOf<SurfaceView?>(null) }
     // Frames are reaching the screen: the first one has been drawn and the film is not stopped.
     var showing by remember { mutableStateOf(false) }
+    // The player's video decoder, and whether it has put out a frame since it was set up
+    // (settleDecoder).
+    var decoderName by remember { mutableStateOf<String?>(null) }
+    var decoderHasFrame by remember { mutableStateOf(false) }
     val reader = remember { FilmFrames.load(context); FrameReader(context) }
     // Plays as soon as Home shows it, and keys do not stop it (Wallpapers.keepsMoving).
     val play = moving || hold
@@ -213,7 +218,36 @@ fun LiveWallpaper(
         live.film = null
         live.stopped = false
         showing = false
+        decoderName = null
+        decoderHasFrame = false
         Wallpapers.dropFilmFrost()
+    }
+
+    /**
+     * Before the player is let go into an app: MStar's own video decoders (OMX.MS.*) let go before
+     * their first frame leaked the TV's only main video stream in the kernel, and every app's
+     * video stayed buffering until the TV was restarted (Hisense Vidda, MT9669 / m7642, Android 9,
+     * issue #2056: the reporter's media.resource_manager shows Aerial's codec removed 4 s after
+     * the cold start, before any frame, and the player opened 15 s later still refused with
+     * "Not Support Multi Main Stream"; let go after 377 frames, the same app played). The paused
+     * player still draws that first frame, so it is let go once it has, or after
+     * MSTAR_FIRST_FRAME_MS. Only these decoders: elsewhere the app's own decoder comes first.
+     */
+    fun decoderSetUp(name: String) {
+        decoderName = name
+        decoderHasFrame = false
+    }
+
+    fun decoderUnsettled(): Boolean = player != null && !decoderHasFrame && decoderName?.startsWith("OMX.MS.") == true
+
+    suspend fun settleDecoder() {
+        val p = player ?: return
+        if (!decoderUnsettled()) return
+        val name = decoderName
+        p.playWhenReady = false
+        val started = android.os.SystemClock.elapsedRealtime()
+        val drawn = withTimeoutOrNull(MSTAR_FIRST_FRAME_MS) { snapshotFlow { decoderHasFrame || player !== p }.first { it } } != null
+        DiagLog.i("wallpaper film: $name let go ${if (drawn) "after its first frame" else "with no frame"}, held ${android.os.SystemClock.elapsedRealtime() - started} ms")
     }
 
     fun open(): ExoPlayer {
@@ -231,8 +265,21 @@ fun LiveWallpaper(
             // (Media3's default, only where the change is seamless), TCL MT5879 went from 60 to
             // 120 Hz for a 29.97 fps film, and every frame of Home had 8.3 ms instead of 16.7.
             videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+            decoderName = null
+            decoderHasFrame = false
+            addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                override fun onVideoDecoderInitialized(
+                    eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                    decoderName: String,
+                    initializedTimestampMs: Long,
+                    initializationDurationMs: Long,
+                ) {
+                    decoderSetUp(decoderName)
+                }
+            })
             addListener(object : Player.Listener {
                 override fun onRenderedFirstFrame() {
+                    decoderHasFrame = true
                     rendered = true
                     live.moved = true
                     showing = isPlaying
@@ -404,8 +451,27 @@ fun LiveWallpaper(
             // The picture as it was, of an earlier moment, rather than black; it catches up behind
             // the app (LaunchedEffect(keep)).
             DiagLog.i("wallpaper film: no frame in time to leave on")
-            if (fileFramesShut(context)) pictureStale = true
             cover.snapTo(0f)
+            if (fileFramesShut(context)) {
+                pictureStale = true
+                // Where the file is not read here and nothing copies the film (Android 6, Amlogic),
+                // that catch-up comes 3 s into the app; back sooner, the film went on from the
+                // picture's moment, and back sooner each time it replayed the same seconds from the
+                // same picture, which looked frozen (Mi TV 4A MiTV4-ANSM0, Android 6.0.1, issue
+                // #2045: 217586 ms on every return). The key frame decoded in the app now, the
+                // video decoder let go first, as an app may need it (issue #2011).
+                p.stop()
+                val key = withTimeoutOrNull(LEAVE_FRAME_MS) { reader.keyFrameInApp(film, at, Wallpapers.screenW, Wallpapers.screenH) }
+                // Let go meanwhile is fine: with the picture already down, LaunchedEffect(keep)
+                // releases the player as the app covers Home, mostly within the decoding (871 ms
+                // in the reporter's log), and the frame was dropped on every such return. Only a
+                // film opened again since (Home back) has moved on from it.
+                if (key != null && (player === p || player == null)) {
+                    Wallpapers.useLiveFrame(key, film, at)
+                    pictureStale = false
+                    DiagLog.i("wallpaper left on its key frame, decoded in the app, in ${android.os.SystemClock.elapsedRealtime() - started} ms")
+                }
+            }
             return
         }
         // Shown, then the decoder goes; kept and frosted after (1.4 s on MiTV-MFTR0).
@@ -457,7 +523,15 @@ fun LiveWallpaper(
     val stops = rememberStops {
         if (player == null) return@rememberStops false
         DiagLog.i("wallpaper film lets go as Aerial stops")
-        release()
+        // Held for its first frame (settleDecoder), it goes only if Aerial has not come back since.
+        if (decoderUnsettled()) {
+            scope.launch {
+                settleDecoder()
+                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) release()
+            }
+        } else {
+            release()
+        }
         scope.launch { cover.snapTo(0f) }
         true
     }
@@ -499,6 +573,7 @@ fun LiveWallpaper(
                 // that frame becomes the picture first, within LEAVE_FRAME_MS: the decoder is held,
                 // paused, that much longer. Not into a screensaver of its own, which needs it at once.
                 if (cover.value > 0f && !otherFormatNow && !AerialStart.running) leaveOnPicture(p)
+                settleDecoder()
                 release()
                 return@LaunchedEffect
             }
@@ -600,7 +675,10 @@ fun LiveWallpaper(
     // A stopped player still holds its decoder, and some TVs have only one video path: on Xiaomi
     // MiTV-MFTR0 the screensaver's decoder lost its resources and its films failed while it was held.
     LaunchedEffect(keep) {
-        if (!keep && !play && player != null && cover.value == 0f) release()
+        if (!keep && !play && player != null && cover.value == 0f) {
+            settleDecoder()
+            release()
+        }
         if (!keep && otherFormatNow) {
             fresh = true
             blackForFilm = true
@@ -642,7 +720,7 @@ fun LiveWallpaper(
             }
         }
     }
-    DisposableEffect(Unit) { onDispose { release() } }
+    DisposableEffect(Unit) { onDispose { release(); reader.shutdown() } }
 
     AndroidView(
         modifier = Modifier.fillMaxSize(),
@@ -796,6 +874,13 @@ private const val SAVER_COVERS_MS = 1_400L
  * to become the picture: the key frame took 0.96-1.44 s with Xiaomi's settings opening (MiTV-MFTR0).
  */
 internal const val LEAVE_FRAME_MS = 2_500L
+
+/**
+ * How long a player whose MStar decoder has no frame yet is held, paused, before it is let go
+ * anyway (LiveWallpaper.settleDecoder). The reporter's first frames came 2-4 s after the start,
+ * the film read from Apple (issue #2056).
+ */
+private const val MSTAR_FIRST_FRAME_MS = 5_000L
 
 /**
  * Under a screensaver in another format (saverPictures): how often a picture of its film is made,
@@ -972,7 +1057,7 @@ private suspend fun captureOnce(view: SurfaceView, w: Int = view.width, h: Int =
  * restarted. Stock 1.69 had stuck there once as well (one call, Apple's host slow). Opening the
  * file still worked; every frame stuck, playing or paused.
  */
-private class FrameReader(private val context: android.content.Context) {
+internal class FrameReader(private val context: android.content.Context) {
     /** A thread and the retriever opened on it. Its thread goes after a while idle. */
     private class Worker {
         val executor = java.util.concurrent.ThreadPoolExecutor(
@@ -1073,9 +1158,9 @@ private class FrameReader(private val context: android.content.Context) {
         }
         if (!quiet || frame == null) DiagLog.i("wallpaper ${if (exact) "frame" else if (nearest) "key frame" else "glass frame"} decoded: ${frame != null} in ${android.os.SystemClock.elapsedRealtime() - started} ms")
         val sized = frame?.let {
-            val scaled = if (it.width == w && it.height == h) it else Bitmap.createScaledBitmap(it, w, h, true).also { _ -> it.recycle() }
+            val scaled = if (it.width == w && it.height == h) it else Bitmap.createScaledBitmap(it, w, h, true).also { s -> if (s !== it) it.recycle() }
             if (scaled.isMutable && scaled.config == Bitmap.Config.ARGB_8888) scaled
-            else scaled.copy(Bitmap.Config.ARGB_8888, true).also { _ -> scaled.recycle() }
+            else scaled.copy(Bitmap.Config.ARGB_8888, true).also { c -> if (c !== scaled) scaled.recycle() }
         }
         // The decoder can lose the colour too: on Xiaomi MiTV-MFTP0 (Android 9) the wallpaper and
         // the glass still turned green in 1.36, which reads the film's file wherever the copy of
@@ -1096,12 +1181,21 @@ private class FrameReader(private val context: android.content.Context) {
     suspend fun keyFrameInApp(id: String, atMs: Long, w: Int, h: Int, quiet: Boolean = false): Bitmap? =
         keyFrameDecodedInApp(context, id, atMs, w, h, quiet)?.bitmap
 
-    /** Lets the file go; the next frame opens it again. */
+    /** Lets the file go; the next frame opens it again on the same worker (its thread exits after 30 s idle). */
     fun close() {
         val w = worker
         runCatching { w.executor.execute { w.close() } }
+    }
+
+    /** Releases the retriever and shuts the worker down permanently when the composable leaves. */
+    fun shutdown() {
+        val w = worker
+        w.abandoned = true
+        runCatching { w.executor.execute { w.close() } }
         runCatching { w.executor.shutdown() }
     }
+
+    internal suspend fun <T : Any> runOnWorkerForTest(block: () -> T?): T? = onWorker("test") { block() }
 
     private fun retrieverFor(w: Worker, id: String): MediaMetadataRetriever? {
         if (w.openFor == id) w.retriever?.let { return it }

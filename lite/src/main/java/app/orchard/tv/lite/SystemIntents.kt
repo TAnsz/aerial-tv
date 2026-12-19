@@ -214,6 +214,17 @@ object SystemIntents {
         if (runCatching { pm.resolveActivity(mstar, 0)?.activityInfo }.getOrNull()?.exported == true &&
             runCatching { context.startActivity(mstar) }.isSuccess
         ) return true
+        // Konka's TV page, on the input last used; the remote's source key switches there. What
+        // Konka TV348 (MStar, Android 4.4) showed when its owner opened the inputs (the full app's
+        // issue #1938, the reporter's dumpsys); the full app's KonkaSources opens it the same way.
+        // Not verified from Lite on that TV. Last, so no TV that opened one above changes.
+        val konka = ComponentName("com.konka.tvsettings", "com.konka.tvsettings.RootActivity")
+        if (runCatching { pm.getActivityInfo(konka, 0) }.getOrNull()?.exported == true &&
+            runCatching {
+                context.startActivity(Intent("com.konka.tvsettings.intent.action.RootActivity").setComponent(konka)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.isSuccess
+        ) return true
         return false
     }
 
@@ -261,8 +272,18 @@ object SystemIntents {
     fun openSettingsPanel(context: Context): Boolean {
         val konka = Intent("com.konka.settings.action.SETTING_MAIN_VIEW")
             .setComponent(ComponentName("com.konka.tvsettings", "com.konka.service.SettingService"))
-        if (runCatching { context.packageManager.resolveService(konka, 0) }.getOrNull()?.serviceInfo?.exported != true) return false
-        return runCatching { context.startService(konka) }.getOrNull() != null
+        if (runCatching { context.packageManager.resolveService(konka, 0) }.getOrNull()?.serviceInfo?.exported == true) {
+            return runCatching { context.startService(konka) }.getOrNull() != null
+        }
+        // Haier's settings menu, a floating window its menusetting.ui app shows from a service; its
+        // RootActivity in settings() is the HDMI / no-signal page there (full app, Haier
+        // HRA982_ALI7G_A, Android 9, issue #2041). Not verified on Haier's Android 4.x.
+        val haier = Intent("com.haier.settings.intent.action.SettingsService")
+            .setComponent(ComponentName("com.haier.tv.menusetting.ui", "com.haier.tv.menusetting.ui.SettingsService"))
+            .putExtra("command", 0)
+        val info = runCatching { context.packageManager.resolveService(haier, 0) }.getOrNull()?.serviceInfo
+        if (info == null || !info.exported || info.permission != null) return false
+        return runCatching { if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(haier) else context.startService(haier) }.getOrNull() != null
     }
 
     /**

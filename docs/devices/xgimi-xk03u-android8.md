@@ -62,4 +62,12 @@
 - 返回键：极米桌面的任务一直在栈底，从任意 App 退到底就露出它，和默认桌面是谁无关。
 - 重启后固件把首选桌面改回极米（Aerial `always=false`）；Aerial 进程在、守护绑着时主页键仍回 Aerial，被杀后就停在极米桌面。
 - 切到别的 App 后 10–20 秒 Aerial 被整进程杀掉，守护条目也被从 `enabled_accessibility_services` 删掉（1.86 时还保留），重新打开 Aerial 约 5 秒内补回。
-- 亮度条松手回弹：报告人读的是 `screen_brightness`（102），没确认这台走的是光机 HAL 还是系统亮度，在问。
+- 亮度不可调（#1822，报告人 2026-12-13 实测）：系统设置里只有「视频 → 自定义 → 亮度」，是播放视频时的图像参数；拖 Aerial 亮度条画面不变，`mstar.hardware.light` 的 CPU 时间不变，`/sys/class/backlight` 是空的。main 上按「有 `com.xgimi.clients.GimiConfigManager`、没有 DLP 光机 HAL」不再显示亮度条（`Brightness.xgimiWithoutLightEngine`），H3 同平台也会一样。
+
+## 2026-12-07 报告人后续（固件 v1.1.10，#1822）
+
+- **设置入口**：`android.settings.SETTINGS` 没有 Activity 处理，真实入口是 `com.android.newsettings/com.xgimi.newsettings.mock.MockActivity`。main（2026-12-10）把它加进设置候选（排在标准入口和极米其他入口之后）；没在这台上验证。
+- **报告人自己的实验，不推荐**：`pm disable-user --user 0 com.xgimi.home` 后连续三次冷启动 / 重启，HOME 一直解析到 Aerial（`isDefault=true`），极米桌面不再出现。推测固件开机把首选桌面写成极米，包被停用后写不进去，Aerial 成了唯一 HOME 候选。代价：极米桌面（影视聚合、我的应用）不可用；恢复出厂前要 `pm enable com.xgimi.home`，否则可能卡在引导。项目规则是不停用系统应用，所以不写进安装脚本和说明。
+- 冷启动约 30 秒：插电到亮屏 7 s，亮屏到「正在进行芒果TV播控认证」页 14 s，认证页到 Aerial 9 s；`reboot` 到 ADB 恢复 32–35 s。播控认证页的文字不在本机任何 APK 里，判断是服务端下发或原生层，App 去不掉。
+
+- **亮度条（#1822 后续，2.31）**：2.30 按「有 GimiConfigManager、没有光机接口」隐藏亮度条，但这台的 `com.xgimi.gmpf.api.DisplayManager` 也有 `getDlpLumensLevel` / `setDlpLumensLevel`（SDK 里每台都有），所以仍被当成有光机，亮度条还在。报告人读到 `/vendor/etc/xgimiconfig/feature_Product_zm02.ini` 里 `"support_laser_device": "false"`、`"hide_lumens_performance": "true"`。main 上（未发版）：产品的 feature 文件写着 `hide_lumens_performance` 为 true 时不走光机接口（`SystemProbe.xgimiHidesLumens`），亮度条隐藏。没有真机验证。

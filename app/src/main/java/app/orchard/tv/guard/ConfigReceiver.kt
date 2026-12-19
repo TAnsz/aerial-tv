@@ -9,6 +9,7 @@ import app.orchard.tv.settings.Restricted
 import app.orchard.tv.settings.Effects
 import app.orchard.tv.system.DeviceProfile
 import app.orchard.tv.system.DiagLog
+import app.orchard.tv.system.DroidlogicTvControl
 import app.orchard.tv.system.HisenseSources
 import app.orchard.tv.system.SystemProbe
 import app.orchard.tv.update.Updates
@@ -110,6 +111,21 @@ class ConfigReceiver : BroadcastReceiver() {
             }
             return
         }
+        // ... --ez droidlogic_probe true   (what Amlogic's TvControlManager says about the inputs)
+        // ... --es droidlogic_source HDMI2 (switch with it; issue #1786, see DroidlogicTvControl)
+        if (intent.hasExtra("droidlogic_probe") || intent.hasExtra("droidlogic_source")) {
+            val pending = goAsync()
+            val name = intent.getStringExtra("droidlogic_source")
+            Thread {
+                try {
+                    pending.resultData = if (!DroidlogicTvControl.present()) "droidlogic: TvControlManager not on the class path"
+                    else name?.let { DroidlogicTvControl.switchTo(it) } ?: DroidlogicTvControl.probe()
+                } finally {
+                    pending.finish()
+                }
+            }.start()
+            return
+        }
         if (intent.getBooleanExtra("clear_pin", false)) {
             AerialSettings.init(context)
             AerialSettings.choosePin(null)
@@ -159,7 +175,8 @@ class ConfigReceiver : BroadcastReceiver() {
         //                                 auto goes back to deciding by the video decoder; applies
         //                                 the next time Aerial starts)
         if (intent.extras?.get("film_in_app") is String) DiagLog.clearOption(context, "film_in_app")
-        for (key in listOf("mode_switch", "soft_layer", "saver_fade_offscreen", "soft_clock", "film_in_app")) {
+        // ... --ez hw_bitmaps false   (issue #1958, see DiagLog.hardwareBitmaps; the next time Home starts)
+        for (key in listOf("mode_switch", "soft_layer", "hw_bitmaps", "saver_fade_offscreen", "soft_clock", "film_in_app")) {
             if (intent.extras?.get(key) is String) continue
             if (intent.hasExtra(key)) DiagLog.setOption(context, key, intent.getBooleanExtra(key, false))
         }
@@ -244,7 +261,7 @@ class ConfigReceiver : BroadcastReceiver() {
         }
         val forgot = intent.getBooleanExtra("forget_input_crash", false) && HomeGuardService.forgetMotionCrash(context)
         GuardSetup.ensureEnabled(context)
-        resultData = "keep_adb=${GuardSetup.keepAdb(context)} guard_off_in_standby=${GuardSetup.offInStandby(context)}" +
+        resultData = "keep_adb=${GuardSetup.keepAdb(context)}${GuardSetup.keepAdbNote(context)} guard_off_in_standby=${GuardSetup.offInStandby(context)}" +
             (GuardSetup.keepAdbEnded(context)?.let { " keep_adb_ended=($it)" } ?: "") +
             (if (intent.hasExtra("forget_input_crash")) " forget_input_crash=$forgot" else "")
     }

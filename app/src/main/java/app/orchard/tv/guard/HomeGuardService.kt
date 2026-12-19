@@ -1,5 +1,7 @@
 package app.orchard.tv.guard
 
+import app.orchard.tv.system.LaunchFallback
+import app.orchard.tv.system.Receivers
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.ActivityManager
@@ -42,6 +44,7 @@ import app.orchard.tv.system.CoocaaHome
 import app.orchard.tv.system.DeviceProfile
 import app.orchard.tv.system.DiagLog
 import app.orchard.tv.system.SystemProbe
+import app.orchard.tv.settings.Restricted
 
 /**
  * Keeps Aerial as the home screen on firmwares that will not let a third-party app own HOME
@@ -242,6 +245,8 @@ class HomeGuardService : AccessibilityService() {
                 return
             }
             Log.i(TAG, "stock launcher $pkg in front by usage stats; bringing Aerial back")
+            // A settings page that crashed on the way in: Aerial opens the next one (issue #1995).
+            LaunchFallback.coveredByStockHome()
             val woke = SystemClock.elapsedRealtime() - screenOnAt < WAKE_WINDOW_MS
             if (!woke && homeKeyReachesAerial && isDefaultHome() && pressHomeForStock()) {
                 broughtBackAt = SystemClock.uptimeMillis()
@@ -382,7 +387,8 @@ class HomeGuardService : AccessibilityService() {
     }
 
     /**
-     * Without usage stats to ask (see coveredAerial): Aerial's Home was brought back, covered with no
+     * Without usage stats to ask (see coveredAerial), or with them naming a stock launcher's package
+     * in front (see coveredUnseen): Aerial's Home was brought back, covered with no
      * window change within moments of showing, and is still not resumed. Xiaomi MiTV-MTEQ0 (Android
      * 10) started PatchWall's BootActivity, its 15 s start-up advert, 1.6 s after the boot take-over
      * and then uncovered PatchWall; the boot rechecks found Aerial's window last and left it there
@@ -399,10 +405,60 @@ class HomeGuardService : AccessibilityService() {
         // front, so its own resume can be later than the open (issue #1725: covered 321 ms after
         // showing, 0.6 s after TVBox was opened again).
         if (BootOpen.openedWithin(this, COVERED_UNSEEN_MS)) return false
-        if (aerialResumedAt < broughtBackAt || aerialPausedAt - aerialResumedAt !in 0 until COVERED_UNSEEN_MS) return false
+        // Usage stats, when they name an app, overrule the timing: only a stock launcher's package
+        // counts as the cover. Sony BRAVIA VH2 (Android 12): an HDMI-CEC wake opened com.sony.dtv.tvx
+        // 1.5 s after Home showed, and the guard pulled Aerial over the HDMI input.
+        val front = frontByUsage()
+        // Usage stats that can be read but name nothing yet: the cover may be an app still starting,
+        // which they note only once it resumes. Sony BRAVIA VH21 (Android 12, issue #1960, 2.28's
+        // log): com.sony.dtv.tvx took 2.8 s from its start to onResume after a CEC wake, the guard
+        // looked 0.5 s in, and pulled Aerial over the HDMI input. Look once more after it could have.
+        if (front == null && usageStatsAllowed(this) && !coverRecheckPosted) {
+            coverRecheckPosted = true
+            DiagLog.i("guard: Home covered at once, usage stats name nothing yet; looking again in $COVER_RECHECK_MS ms")
+            handler.postDelayed({
+                takeOverIfStockHomeInFront("Home covered at once, looked at again", woke = false, coveredSilently = true)
+                coverRecheckPosted = false
+            }, COVER_RECHECK_MS)
+            return false
+        }
+        if (!coveredUnseen(aerialResumedAt, aerialPausedAt, broughtBackAt, front, stockHomes.keys)) return false
         Log.i(TAG, "Aerial's Home was covered ${aerialPausedAt - aerialResumedAt} ms after it showed, with no window change")
         return true
     }
+
+    /** Set for the second look at Xiaomi's no-signal page (takeOverIfStockHomeInFront). */
+    private var noSignalConfirmed = false
+
+    private val noSignalRecheck = Runnable {
+        noSignalConfirmed = true
+        try {
+            takeOverIfStockHomeInFront("woke on Xiaomi's input page, looked at again", woke = true)
+        } finally {
+            noSignalConfirmed = false
+        }
+    }
+
+    /**
+     * Xiaomi's input player in front ([window]) while the TV lists its inputs' states and none of
+     * them is connected. Redmi G Pro 32U 2026 (MediaTek, issue #1949, the reporter's dumpsys
+     * tv_input): HDMI 1 was 0 (connected) with the computer's picture on it and 1 (standby) on the
+     * no-signal countdown after the computer was off, which stayed in front after a wake. Any
+     * passthrough input counts, not only HDMI (the reporter also uses USB-C). Only where the TV
+     * lists passthrough inputs at all: Amlogic Xiaomi TVs list only their tuners (MiTV-ANTL0).
+     */
+    private fun noSignalOnXiaomiInput(window: Pair<String, String>): Boolean {
+        if (window.first != "com.xiaomi.mitv.tvplayer" || !window.second.endsWith(".ExternalSourceActivity")) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return false
+        val tim = getSystemService(Context.TV_INPUT_SERVICE) as? android.media.tv.TvInputManager ?: return false
+        return runCatching {
+            val inputs = tim.tvInputList.filter { it.isPassthroughInput && it.type != android.media.tv.TvInputInfo.TYPE_TUNER }
+            inputs.isNotEmpty() && inputs.none { tim.getInputState(it.id) == android.media.tv.TvInputManager.INPUT_STATE_CONNECTED }
+        }.getOrDefault(false)
+    }
+
+    /** A second look of aerialCoveredUnseen is waiting; it decides on what it finds then. */
+    private var coverRecheckPosted = false
 
     private fun scheduleBootRechecks() {
         handler.removeCallbacks(bootRecheck)
@@ -684,6 +740,11 @@ class HomeGuardService : AccessibilityService() {
             if (!GuardSetup.isUserUnlocked(this@HomeGuardService)) return
             // The guard's own press for the stock launcher's tile, not the viewer's.
             if (SystemClock.uptimeMillis() - ownHomeAt < OWN_HOME_MS) return
+            // Over Aerial's own screensaver, Home ends it, as other keys do. Hisense E8N Ultra
+            // (VIDAA_TV, MT9653, Android 11, issue #2016): Home did nothing over AerialDream while
+            // OK and Back woke it; the firmware does not wake the dream for Home. Not tried there:
+            // whether this broadcast comes over the dream is the reporter's to confirm.
+            AerialDream.endForHome()
             // On disk as well: in the boot window, answering Home here can end with accessibility
             // restarted (frontAfterHome), and the guard that starts then has to know of it too.
             if (SystemClock.elapsedRealtime() < BOOT_WINDOW_MS && GuardSetup.isUserUnlocked(this@HomeGuardService)) {
@@ -1142,9 +1203,9 @@ class HomeGuardService : AccessibilityService() {
         volumeSeen = volumeNow()
         registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) })
         // Sent by system_server (non-protected), so it needs an exported receiver on Android 14.
-        ContextCompat.registerReceiver(this, dangbeiShutdown, IntentFilter(DANGBEI_STR_SHUTDOWN), ContextCompat.RECEIVER_EXPORTED)
+        Receivers.register(this, dangbeiShutdown, IntentFilter(DANGBEI_STR_SHUTDOWN), ContextCompat.RECEIVER_EXPORTED)
         @Suppress("DEPRECATION")
-        ContextCompat.registerReceiver(this, homeKey, IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS), ContextCompat.RECEIVER_NOT_EXPORTED)
+        Receivers.register(this, homeKey, IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS), ContextCompat.RECEIVER_NOT_EXPORTED)
         contentResolver.registerContentObserver(Settings.Global.getUriFor(Settings.Global.ADB_ENABLED), false, adbObserver)
         contentResolver.registerContentObserver(Settings.Secure.getUriFor("screensaver_components"), false, screensaverObserver)
         GuardSetup.ensureAdb(this)
@@ -1330,7 +1391,14 @@ class HomeGuardService : AccessibilityService() {
      * Only an open this recent, which nothing but a wake or a boot makes.
      */
     private fun bootTargetCovered(): Boolean {
-        if (!hasBootSource() || SystemClock.uptimeMillis() - homePressedAt < HOME_LEFT_MS || BootOpen.homeKeyWithin(this, HOME_LEFT_MS)) return false
+        if (!hasBootSource()) return false
+        if (SystemClock.uptimeMillis() - homePressedAt < HOME_LEFT_MS || BootOpen.homeKeyWithin(this, HOME_LEFT_MS)) {
+            // Said, as the other refusals below are: an H96 Max box (RK3528, Android 14) had the
+            // system start its Home over the app just opened at boot, and Aerial came back with no
+            // reason in the report (issue #1956).
+            if (BootOpen.openedWithin(this, BOOT_TARGET_COVER_MS)) DiagLog.i("guard: stock launcher after a Home press; not opening what the TV starts on again")
+            return false
+        }
         if (!BootOpen.openedWithin(this, if (SystemClock.elapsedRealtime() < BOOT_WINDOW_MS) BOOT_TARGET_COVER_MS else WAKE_TARGET_COVER_MS)) return false
         val (openedAt, reopen) = BootOpen.lastOpen(this) ?: return false
         // Once per open, and not after a key: the firmware's cover comes on its own, while a viewer
@@ -1464,7 +1532,25 @@ class HomeGuardService : AccessibilityService() {
             // once-per-boot key rebind there would not happen (seen on this TV's boot).
             GuardSetup.rebindForJmgoKeys(this)
         }
-        val stockInFront = last == null || (last.first in stockHomes && !jmgoPlayer) ||
+        // Woken onto Xiaomi's input page with nothing on any input: its no-signal countdown, not a
+        // device to watch. Looked at twice, NO_SIGNAL_RECHECK_MS apart, as a device woken with the
+        // TV can take seconds to send a picture (see noSignalOnXiaomiInput).
+        // Not where the viewer chose an input to start on: that page is theirs, signal or not.
+        val noSignal = woke && last != null && !hasBootSource() && noSignalOnXiaomiInput(last)
+        if (noSignal && !noSignalConfirmed) {
+            DiagLog.i("guard: $reason on Xiaomi's input page with no input connected; looking again in $NO_SIGNAL_RECHECK_MS ms")
+            handler.removeCallbacks(noSignalRecheck)
+            handler.postDelayed(noSignalRecheck, NO_SIGNAL_RECHECK_MS)
+            return
+        }
+        if (noSignal) DiagLog.i("guard: $reason; still no input connected on Xiaomi's input page; bringing Aerial back")
+        // Android's FallbackHome in front after the user is unlocked: it waits for a Home that never
+        // comes where the firmware lists none other (Mijia projector 2 Pro FMProjA2, Fengmi,
+        // Android 9, issue #2010: homes={}, Aerial refused as Home, FallbackHome logging "no home"
+        // every 0.5 s for minutes after a cold boot). It is no app of the viewer's.
+        val fallbackInFront = last != null && isFallbackHomeScreen(last.first, last.second)
+        if (fallbackInFront) DiagLog.i("guard: $reason with Android's FallbackHome in front; bringing Aerial back")
+        val stockInFront = last == null || (last.first in stockHomes && !jmgoPlayer) || noSignal || fallbackInFront ||
             isHomeChooser(last.first, last.second) ||
             firmwarePushedAtBoot(last.first) ||
             (coveredSilently && aerialCoveredUnseen(last))
@@ -1835,6 +1921,7 @@ class HomeGuardService : AccessibilityService() {
         // Any key that is done: whatever it did to the volume (Control Center's slider) is in.
         // Deferred off onKeyEvent so AudioManager Binder IPC never delays InputDispatcher.
         if (event.action == KeyEvent.ACTION_UP) handler.post { if (!destroyed) volumeSeen = volumeNow() }
+        if (event.keyCode == KeyEvent.KEYCODE_TV_INPUT) return takeInputKey(event)
         if (event.keyCode != KeyEvent.KEYCODE_HOME && !isStrayHome(event)) return false
         if (takeCecHome(event)) return true
         // A profile's filterHomeAlways takes Home with Aerial the default too: Coocaa starts its own
@@ -1882,6 +1969,31 @@ class HomeGuardService : AccessibilityService() {
                 goHome()
                 closeSystemDialogs()
             }
+        }
+        return true
+    }
+
+    /** The page the input key's press went to, opened as it comes up; null when the key was left alone. */
+    private var inputKeyPage: Intent? = null
+
+    /**
+     * The remote's input key over Aerial, on Haier YunOS: the firmware gave it to nobody with Aerial
+     * in front (the stock launcher answers it with Haier's source page, where a second press shows
+     * the list of inputs), so it did nothing. Taken here, before the firmware, and that page opened
+     * (Haier HRA982_ALI7G_A, Amlogic, Android 9, issue #2041: the reporter's agent took the key in
+     * an accessibility filter and opened the page, the second press then showed the list). Only
+     * where that page is there for Aerial to start, and not in Kids or Elders mode, which switch
+     * only to the inputs they show.
+     */
+    private fun takeInputKey(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            inputKeyPage = if (aerialResumed && !Restricted.active) SystemProbe.haierSourcePage(this) else null
+            if (inputKeyPage != null) DiagLog.i("guard: input key taken over Aerial; opening Haier's source page")
+        }
+        val page = inputKeyPage ?: return false
+        if (event.action == KeyEvent.ACTION_UP) {
+            inputKeyPage = null
+            if (!event.isCanceled) handler.post { if (!destroyed) runCatching { startActivity(page) }.onFailure { Log.w(TAG, "source page: $it") } }
         }
         return true
     }
@@ -2384,6 +2496,7 @@ class HomeGuardService : AccessibilityService() {
             }
             Log.i(TAG, "stock home $pkg came to the front; bringing Aerial back")
             DiagLog.i("guard: stock home $pkg/$cls in front, not opened on purpose${if (allowStockUntil != 0L) " (allowance ran out)" else ""}; bringing Aerial back")
+            LaunchFallback.coveredByStockHome()
             // Shortly after the screen lit, this is the wake itself (issue #111).
             goHome(woke = SystemClock.elapsedRealtime() - screenOnAt < WAKE_WINDOW_MS)
             return
@@ -2765,6 +2878,8 @@ class HomeGuardService : AccessibilityService() {
         private const val WAKE_CHOOSER_MS = 60_000L
         private val BOOT_RECHECKS_MS = listOf(30_000L, 45_000L)
         private const val COVERED_UNSEEN_MS = 3_000L
+        private const val COVER_RECHECK_MS = 3_500L
+        private const val NO_SIGNAL_RECHECK_MS = 5_000L
         private const val DEAF_AFTER_MS = 20_000L
         /** How long Home with no front seen yet waits for a window change; see homeKey. */
         private const val UNKNOWN_FRONT_HOME_MS = 400L
@@ -2789,6 +2904,27 @@ class HomeGuardService : AccessibilityService() {
         /** Linux input codes of a remote's Home key: KEY_HOME and KEY_HOMEPAGE; see isStrayHome. */
         private const val SCAN_KEY_HOME = 102
         private const val SCAN_KEY_HOMEPAGE = 172
+
+        /**
+         * See aerialCoveredUnseen: Aerial's Home, resumed at [resumedAt] after the guard's last
+         * bring-back at [broughtBackAt], was paused within moments at [pausedAt]. [usageFront] is
+         * the app usage stats name in front (not Aerial), null when they cannot be read or name none;
+         * [stockHomePackages] the stock launchers. The timing alone decides only when usage stats name
+         * nothing; when they name an app outside the stock launchers, that app is what covered Home and
+         * it is left in front. Sony BRAVIA VH2 (Android 12): an HDMI-CEC wake opened com.sony.dtv.tvx,
+         * the TV player, 1.5 s after Aerial's Home showed; taken for a cover, the input was closed. Any
+         * activity of a stock launcher's package still counts, as its start-up advert is no Home activity.
+         */
+        internal fun coveredUnseen(
+            resumedAt: Long,
+            pausedAt: Long,
+            broughtBackAt: Long,
+            usageFront: Pair<String, String>?,
+            stockHomePackages: Set<String>,
+        ): Boolean {
+            if (usageFront != null && usageFront.first !in stockHomePackages) return false
+            return resumedAt >= broughtBackAt && pausedAt - resumedAt in 0 until COVERED_UNSEEN_MS
+        }
 
         /** See isStrayHome; [lettered] is a keyboard with letters. */
         internal fun strayHome(keyCode: Int, scanCode: Int, lettered: Boolean): Boolean = when (keyCode) {
@@ -3127,6 +3263,16 @@ class HomeGuardService : AccessibilityService() {
             // Dangbei launcher preinstalled by Skyworth: Tianci's Home starts cos.launcher.Mac, the
             // screen shown is this one (7S72_G25, m7221, Android 8, issue #1297, the reporter's log).
             "com.cos.launcher" to listOf("com.dangbei.tvlauncher.IndexActivity"),
+            // JD's launcher on Coocaa's JD edition (3A202_K3 / 50K3JD01, Android 14): Home is
+            // ui.activity.TvEntryActivity, started by the system; JD's own process then starts
+            // MainActivity and its elder mode's ElderMainActivity 16-307 ms after the guard had
+            // brought Aerial back, and the guard took those for an app the viewer opened, so the
+            // elder home stayed until the next press (issue #2032, the reporter's timeline of
+            // five presses: three lost this way).
+            "com.jd.tvos.launcher" to listOf(
+                "com.jd.tvos.launcher.MainActivity",
+                "com.jd.tvos.launcher.ui.activity.elder.ElderMainActivity",
+            ),
         )
 
         /**
@@ -3367,6 +3513,7 @@ class HomeGuardService : AccessibilityService() {
             val now = SystemClock.uptimeMillis()
             allowStockUntil = now + STOCK_VISIT_MS
             allowStockFrom = now
+            allowedAway = !aerialResumed
             (context?.applicationContext ?: instance?.applicationContext)?.let {
                 visitContext = it
                 GuardSetup.noteStockVisit(it, SystemClock.elapsedRealtime() + STOCK_VISIT_MS)
@@ -3383,6 +3530,10 @@ class HomeGuardService : AccessibilityService() {
             allowStockUntil = SystemClock.uptimeMillis() + left
             DiagLog.i("guard: the stock launcher visit opened before Aerial was stopped still holds; leaving it in front")
         }
+
+        /** Whether the visit was allowed while Aerial's Home was not resumed; see onAerialResumed. */
+        @Volatile
+        private var allowedAway = false
 
         /** The visit has not begun yet while the stock launcher's own start is still on screen. */
         private fun visitStillOpening(): Boolean =
@@ -3410,7 +3561,17 @@ class HomeGuardService : AccessibilityService() {
             val s = instance ?: return
             // Back in Aerial: an installer opened from Control Center was left without updating.
             GuardSetup.installerJustClosed(s)
-            endStockVisit("Aerial back")
+            // Opened before Aerial's Home had resumed (the boot open runs from onCreate or
+            // onNewIntent): this resume is Aerial's own start, the stock launcher still to come over
+            // it. China Mobile TBx1-2e (Hi3798MV320, Android 9, issue #2023, the reporter's cold-boot
+            // log): 未来电视 opened, Aerial resumed 0.2-0.3 s later and ended the visit, and the guard
+            // then took 未来电视 for the stock launcher and brought Aerial back over it.
+            if (allowedAway && visitStillOpening()) {
+                DiagLog.i("guard: Aerial came up just after it opened the stock launcher; the visit holds")
+            } else {
+                endStockVisit("Aerial back")
+            }
+            allowedAway = false
             s.updateKeyFilter()
             if (SystemClock.uptimeMillis() - s.recentsWhenBackAt < 2_000) {
                 s.recentsWhenBackAt = Long.MIN_VALUE / 2

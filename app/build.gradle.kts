@@ -24,8 +24,8 @@ android {
         // module keeps minSdk 14 for the Android 4.x TVs it exists for and includes none of this.
         minSdk = 24
         targetSdk = 34
-        versionCode = 184
-        versionName = "2.27"
+        versionCode = 193
+        versionName = "2.33"
         // `./gradlew -Pdiag ...`: a build for one reporter's TV whose logcat shows no app lines;
         // see system/DiagLog.kt.
         val diag = project.hasProperty("diag")
