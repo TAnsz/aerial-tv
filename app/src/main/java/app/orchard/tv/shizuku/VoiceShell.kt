@@ -136,6 +136,10 @@ class VoiceShell : IVoiceShell.Stub() {
             when {
                 line.contains("receive nlp instruction PlaybackController.") -> keep(line)
                 line.contains("handleOperate, opt:") -> keep(line)
+                // The foreground app Xiaomi itself sees. Kept so the caller can hand a sentence
+                // back to the assistant when a player it controls natively (QQ music, etc.) is in
+                // front instead of driving it through the log fallback.
+                line.contains("handleOperate|top{") -> keep(line)
                 line.contains("statistics | report, map:") && line.contains("query=") ->
                     keep(line)
                 // The words themselves, 84 ms before the instruction and 172 ms before the
