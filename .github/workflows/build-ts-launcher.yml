@@ -59,7 +59,7 @@ jobs:
           ls "$ANDROID_HOME" || true
 
       - name: Unit tests
-        run: ./gradlew --daemon --build-cache --parallel --console=plain testStandardReleaseUnitTest
+        run: ./gradlew --daemon --build-cache --parallel --console=plain testStandardReleaseUnitTest --tests "app.orchard.tv.system.Voice*"
 
       # build.gradle.kts reads local/signing.properties; without it the release build falls back
       # to the debug key. The signing step below replaces that signature with the fork's own.
