@@ -790,25 +790,28 @@ object VoiceRemote {
         val session = target(action)
         if (session == null) {
             DiagLog.i("voice: $action needs a playing session; nothing to drive")
-            // The assistant is still cut and answered: the viewer asked for something, and
-            // hearing "已暂停" is less wrong than being talked over by a sentence that then does
-            // nothing. Only the key is dropped, since it is the key that has nowhere to go.
-            speechThread(action, shell, replyFor(action), SystemClock.elapsedRealtime())
+            // Cut only, with no spoken reply. Saying "继续播放" into a room with nothing playing
+            // was picked up again by the assistant's own far-field mic (AUTO_MIC) once its TTS
+            // finished, producing an endless "继续播放" loop. Not setting spokeAt also lets
+            // cutFollowUp stop the assistant's real "请问你想播放什么？" failure question.
+            speechThread(action, shell, null, SystemClock.elapsedRealtime())
             return
         }
         val reply = replyFor(action)
         val started = SystemClock.elapsedRealtime()
         DiagLog.i("voice: $action -> ${session.packageName}")
+        // For the simulator, forwardMusicVoice's explicit control broadcast drives the player;
+        // sending the media key as well would skip two tracks on "下一首", and speaking a TTS
+        // reply ("继续播放") feeds the assistant's own mic and loops. Cut its speech and leave
+        // the spoken reply to the music itself; cutFollowUp handles any failure question.
+        if (session.packageName == QQSIM_PACKAGE && VoiceTuning.musicForward(context)) {
+            speechThread(action, shell, null, started)
+            DiagLog.i("voice: $action -> simulator cut only; forwardMusicVoice drives it")
+            return
+        }
         // The cut, on its own thread: it must not wait for the key, and the key must not wait
         // for the reply. Only the words are held back, by the service's own REPLY_DELAY_MS.
         speechThread(action, shell, reply, started)
-        // For the simulator, forwardMusicVoice's explicit control broadcast drives the player;
-        // sending the media key as well would skip two tracks on "下一首". The cut and reply
-        // above still run right away.
-        if (session.packageName == QQSIM_PACKAGE && VoiceTuning.musicForward(context)) {
-            DiagLog.i("voice: $action -> simulator key skipped; forwardMusicVoice drives it")
-            return
-        }
         // The key, on this thread -- which is the poll thread, never the main one. Posting it to
         // the main thread instead is what made it late (measured +976 ms and an ANR): the binder
         // call sat behind the viewer's own drawing, and `mediaKey` starts a process.
