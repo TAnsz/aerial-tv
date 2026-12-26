@@ -150,7 +150,8 @@ object Diagnostics {
         appendLine(
             "Voice       shizuku=${app.orchard.tv.shizuku.ShizukuChannel.status(context)}" +
                 " reply_delay=${VoiceTuning.get(context, VoiceTuning.REPLY_DELAY)}ms" +
-                " poll=${VoiceTuning.get(context, VoiceTuning.POLL_MS)}ms trigger=$trigger",
+                " poll=${VoiceTuning.get(context, VoiceTuning.POLL_MS)}ms trigger=$trigger" +
+                " musicForward=${VoiceTuning.musicForward(context)}",
         )
         runCatching { app.orchard.tv.weather.Weather.diagnostics() }.getOrNull()?.let { appendLine("Weather     $it") }
         appendLine("```")

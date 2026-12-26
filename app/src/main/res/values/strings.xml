@@ -222,6 +222,8 @@
     <string name="st_voice_hint">Cut the assistant off at the playback instruction it works out, or 84 ms earlier at the words it recognised. The words path can also cut a sentence that was not an instruction.</string>
     <string name="st_voice_instruction">Instruction</string>
     <string name="st_voice_words">Words</string>
+    <string name="st_voice_music">Music to simulator</string>
+    <string name="st_voice_music_hint">Forward song requests and pause/resume/next/previous straight to the QQMusic-simulator app. Turn off to leave music to Xiaoai’s own handling.</string>
     <string name="st_pin_off">Off</string>
     <string name="st_pin_on">On</string>
     <string name="st_pin_hint">Asked before TV settings open and before hidden apps come back.</string>

@@ -412,6 +412,13 @@ fun WallpaperSheet(
                     SettingRow(R.string.st_voice, null, note, first = true) {
                         VoiceTriggerChoice()
                     }
+                    SettingRow(
+                        R.string.st_voice_music,
+                        stringResource(R.string.st_voice_music_hint),
+                        note,
+                    ) {
+                        VoiceMusicForwardChoice()
+                    }
                 }
 
                 Spacer(Modifier.height(22.dp))
@@ -778,6 +785,27 @@ private fun VoiceTriggerChoice() {
                     if (words != choice) {
                         words = choice
                         VoiceTuning.chooseTrigger(choice)
+                    }
+                }
+            }
+    }
+}
+
+/** Forward music sentences to the qqsim package, or leave them to the assistant. */
+@Composable
+private fun VoiceMusicForwardChoice() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(VoiceTuning.musicForward(context)) }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        listOf(false to R.string.st_pin_off, true to R.string.st_pin_on)
+            .forEachIndexed { index, (choice, label) ->
+                Chip(
+                    stringResource(label), on = enabled == choice,
+                    rowStart = index == 0, rowEnd = index == 1,
+                ) {
+                    if (enabled != choice) {
+                        enabled = choice
+                        VoiceTuning.chooseMusicForward(choice)
                     }
                 }
             }

@@ -49,8 +49,4 @@ class VoiceMusicForwardTest {
         assertNull(VoiceRemote.musicSearchQuery("小爱同学，我想听"))
     }
 
-    @Test fun simulatorStaysOnNativeWhitelist() {
-        // send() still leaves it to the assistant; only forwardMusicVoice drives it directly.
-        assertTrue(VoiceRemote.isNative("com.tencent.qqmusictv"))
-    }
 }

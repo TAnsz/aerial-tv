@@ -211,6 +211,12 @@ class ConfigReceiver : BroadcastReceiver() {
         if (intent.hasExtra(VoiceTuning.TRIGGER)) {
             VoiceTuning.set(context, VoiceTuning.TRIGGER, intent.getIntExtra(VoiceTuning.TRIGGER, 0).toLong())
         }
+        // ... --ei voice_music_forward 0|1   (1 = forward point/play/control to the QQMusic
+        //     simulator package; 0 = leave music sentences to Xiaoai's own handling)
+        if (intent.hasExtra(VoiceTuning.MUSIC_FORWARD)) {
+            val on = intent.getIntExtra(VoiceTuning.MUSIC_FORWARD, 1)
+            VoiceTuning.set(context, VoiceTuning.MUSIC_FORWARD, if (on == 0) 0L else 1L)
+        }
         if (intent.hasExtra("keep_adb")) GuardSetup.setKeepAdb(context, intent.getBooleanExtra("keep_adb", false))
         // ... --ei adb_probe_port <port>   (verify the keep_adb toggle without closing a working
         //                                 link, until Aerial restarts; issue #454)

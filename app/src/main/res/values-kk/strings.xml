@@ -214,6 +214,8 @@
     <string name="st_voice_hint">Көмекшіні танылған ойнату командасы бойынша немесе 84 мс бұрын — танылған сөздер бойынша тоқтату. Сөздер бойынша команда болмаған сөйлем де тоқтатылуы мүмкін.</string>
     <string name="st_voice_instruction">Команда</string>
     <string name="st_voice_words">Сөздер</string>
+    <string name="st_voice_music">Музыка симуляторға</string>
+    <string name="st_voice_music_hint">Ән сұраныстары мен кідірту, жалғастыру, келесі және алдыңғы әнді тікелей QQ Music симуляторына жіберу. Сяо Ай өзі басқаратындай ету үшін өшіріңіз.</string>
     <string name="st_pin_off">Өшірулі</string>
     <string name="st_pin_on">Қосулы</string>
     <string name="st_pin_hint">Теледидар параметрлерін ашар алдында және жасырын қолданбаларды қайтарар алдында сұралады.</string>

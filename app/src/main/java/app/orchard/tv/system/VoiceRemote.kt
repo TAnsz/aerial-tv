@@ -220,48 +220,6 @@ object VoiceRemote {
     private fun actionForWords(said: String): String? =
         WORD_ACTIONS.firstOrNull { it.first.containsMatchIn(said) }?.second
 
-    /**
-     * The assistant tells us which app is in front on every instruction:
-     *
-     * ```
-     * handleOperate|top{com.tencent.qqmusictv | com.tencent.qqmusictv.app.activity.PlayerActivity}
-     * ```
-     *
-     * This is the same field Xiaomi uses to decide whether it can drive the app itself. When it
-     * names one of [NATIVE_APPS], the assistant already knows how to pause/next/seek that player
-     * on its own, so our log-driven fallback must leave it alone -- cutting, keying and replying
-     * would double-control the player and talk over the assistant's own reply.
-     */
-    internal val TOP = Regex("handleOperate\\|top\\{([^\\s|}]+)")
-
-    /**
-     * Apps Xiaomi's assistant controls natively. When one of these is in front we do nothing at
-     * all: no cut, no media key, no spoken reply. The assistant handles the sentence itself.
-     *
-     * The list comes from the processor classes in com.xiaomi.voicecontrol (its audio/video app
-     * processors) and the packages it ships intents for. TVBox deliberately is not here: it was
-     * the reason for this whole fallback.
-     */
-    internal val NATIVE_APPS: Set<String> = setOf(
-        "com.tencent.qqmusictv",            // QQ音乐 TV
-        "com.tencent.qqmusictvforthird",
-        "com.mitv.mivideoplayer",           // 小米视频播放器
-        "com.xiaomi.mitv.mediaexplorer",    // 小米媒体中心 / 本地播放
-        "com.mgtv.tv.vod",                  // 芒果TV
-        "com.hunantv",                      // 芒果TV (older id)
-        "com.gala.video",                   // 爱奇艺
-        "com.qiyi.video",
-        "com.ktcp.video",                   // 腾讯视频
-        "com.sohuott.tv.vod",               // 搜狐视频
-        "com.cibn.tv",                      // CIBN
-        "com.dangbei.dbmusic",              // 当贝音乐
-        "com.kugou.android.tv",             // 酷狗 TV
-        "com.netease.cloudmusic",           // 网易云音乐
-        "com.moretv.android",               // 芒果 TV (旧)
-        "com.duokan.duokantv",              // 小米电视原始视频
-        "com.mitv.tvhome",                  // 小米 PatchWall 自带播放
-    )
-
     /** `opt: INDEX, detail: |index|3` -- the episode number, in the detail field. */
     private val INDEX_DETAIL = Regex("\\|index\\|(\\d+)")
 
@@ -344,66 +302,10 @@ object VoiceRemote {
     /** Long enough to cover one question, short enough for the next sentence to get through. */
     private const val FOLLOW_UP_WINDOW_MS = 3_000L
 
-    /**
-     * The package the assistant last named as being in front, from its `handleOperate|top{}` line.
-     *
-     * That line arrives 79-465 ms after the words and 47-228 ms after the instruction line (measured
-     * over 15 sentences), so it cannot decide the *first* cut of a sentence. It is still the most
-     * faithful signal we have of what the assistant itself sees, and it is cached between sentences:
-     * when the viewer has been listening to QQ music for a while, this already says QQ music before
-     * they say "pause". See [isNativeApp] for the two other signals used with it.
-     */
-    @Volatile
-    private var topPackage: String? = null
-
-    /** When [topPackage] was last set, to expire it when the foreground changes without a voice. */
-    @Volatile
-    private var topPackageAt = 0L
-
     /** Last music sentence forwarded to the QQMusic simulator, and when; dedups repeated reports. */
     private var lastMusicForward: Pair<String, Long>? = null
 
     private const val MUSIC_FORWARD_WINDOW_MS = 1_000L
-
-    /** A cached top package older than this is not trusted; the foreground may have moved on. */
-    private const val TOP_STALE_MS = 60_000L
-
-    /**
-     * Whether a sentence should be left entirely to the assistant because an app it controls
-     * natively is in front.
-     *
-     * Three signals, in order of trust:
-     *  1. [topPackage] -- what the assistant itself named as the foreground app, cached.
-     *  2. [sessionPackage] -- the owner of the active media session, passed in by callers that
-     *     already have one ([send]); this is the earliest reliable signal within one sentence.
-     *  3. nothing -- assume our fallback is needed, as before.
-     *
-     * Only a *fresh* cached top package is trusted: a minute after the last instruction the viewer
-     * may have switched to TVBox without saying anything, and a stale "QQ music" would make us
-     * ignore a real pause.
-     */
-    private fun isNativeApp(sessionPackage: String? = null): Boolean {
-        val cached = topPackage
-        // A fresh top is authoritative: the viewer said "front", and a background player owning
-        // a session (music playing under TVBox) must not be mistaken for the front app.
-        if (cached != null && SystemClock.elapsedRealtime() - topPackageAt < TOP_STALE_MS) {
-            return isNative(cached)
-        }
-        // No fresh top (no voice for a while): the session owner is the only signal left.
-        return sessionPackage != null && isNative(sessionPackage)
-    }
-
-    /** Pure membership test, kept separate so it can be checked without a clock or a binder. */
-    internal fun isNative(packageName: String): Boolean = packageName in NATIVE_APPS
-
-    /** Records the foreground package from the assistant's `top{}` line. */
-    private fun rememberTop(line: String) {
-        val pkg = TOP.find(line)?.groupValues?.get(1) ?: return
-        if (pkg.isEmpty()) return
-        topPackage = pkg
-        topPackageAt = SystemClock.elapsedRealtime()
-        DiagLog.i("voice: assistant sees top=$pkg${if (pkg in NATIVE_APPS) " (native; hands off)" else ""}")
-    }
 
     /**
      * The wake signal. The assistant's own UI broadcasts (com.xiaomi.voicecontrol.floatui and
@@ -508,13 +410,6 @@ object VoiceRemote {
                 var fresh = 0
                 for (line in lines) {
                     if (line.length < STAMP_LEN) continue
-                    // The assistant names the foreground app here. Remember it so the next
-                    // sentence (and this one's key) can be handed off when a native app is in
-                    // front. Checked before the instruction lines so the cache is current.
-                    if (line.contains(VOICE_LOG_MARK) && line.contains("handleOperate|top{")) {
-                        rememberTop(line)
-                        continue
-                    }
                     // Order matters. The statistics report quotes every earlier line verbatim
                     // inside its JSON -- `"msg":["=vc=aam=, opt: PAUSE_PLAYING, detail: ", ...]`
                     // -- so it matches the instruction patterns too and used to be handled as a
@@ -603,11 +498,6 @@ object VoiceRemote {
         // the player itself, so the number is passed on rather than turned into a key.
         if (action == "INDEX") {
             val index = INDEX_DETAIL.find(line)?.groupValues?.get(1)?.toIntOrNull() ?: return
-            // A native app in front owns its own selection UI; leave the whole sentence alone.
-            if (isNativeApp()) {
-                DiagLog.i("voice: INDEX -> native app in front; handing off completely")
-                return
-            }
             val context = appContext
             // Off the main thread: this is a binder call that can start a service process, and
             // the viewer's UI must not wait for it.
@@ -696,12 +586,6 @@ object VoiceRemote {
         val said = WORDS.find(line)?.groupValues?.get(1)?.trim().orEmpty()
         if (said.isEmpty()) return
         if (actionForWords(said) == null) return
-        // A native app (e.g. QQ music) is in front: let the assistant control it end to end.
-        // The cached top package is the only signal available this early in the sentence.
-        if (isNativeApp()) {
-            DiagLog.i("voice: words [$said] -> native app in front; leaving it to the assistant")
-            return
-        }
         val context = appContext ?: return
         val now = SystemClock.elapsedRealtime()
         // One sentence, one cut. The words are logged once; a repeated sentence a second later
@@ -737,9 +621,6 @@ object VoiceRemote {
     private fun cutFollowUp(line: String) {
         val said = (TOAST.find(line) ?: TTS.find(line))?.groupValues?.get(1)?.trim()
         if (said.isNullOrEmpty()) return
-        // A native app in front means the assistant is driving and speaking on its own; its
-        // follow-up is part of its normal flow, not a failed instruction we need to cut.
-        if (isNativeApp()) return
         val now = SystemClock.elapsedRealtime()
         if (now - spokeAt < OWN_SPEECH_WINDOW_MS) {
             DiagLog.i("voice: own reply \"$said\"; not cutting")
@@ -780,8 +661,8 @@ object VoiceRemote {
      * Vinylla's `qqsim` build). Xiaoai's own `handleByAgent` swallows these with error 24000
      * ("not hit app processor"), so waiting for it leaves the viewer with a failed card.
      *
-     * Deliberately runs even when [isNativeApp] is true: the simulator is in [NATIVE_APPS] so the
-     * assistant is left alone by [send], and that hand-off is exactly why this path exists.
+     * Gated by [VoiceTuning.MUSIC_FORWARD] (default on): turning it off forwards nothing and leaves
+     * the assistant's own music handling untouched.
      *
      * - Point/play requests launch `MEDIA_PLAY_FROM_SEARCH` with only the song/keyword in `query`
      *   (cold start works; the app shows its voice result page).
@@ -790,6 +671,7 @@ object VoiceRemote {
      */
     private fun forwardMusicVoice(said: String) {
         val ctx = appContext ?: return
+        if (!VoiceTuning.musicForward(ctx)) return
         val s = said.trim()
         if (s.isEmpty()) return
         val ctrl = musicControl(s)
@@ -914,19 +796,19 @@ object VoiceRemote {
             speechThread(action, shell, replyFor(action), SystemClock.elapsedRealtime())
             return
         }
-        // The session owner is the earliest reliable signal within this sentence: a native app
-        // that is playing owns the session. Hand the whole sentence to the assistant -- no cut,
-        // no key, no reply. Its own processor drives the player and speaks the result.
-        if (isNativeApp(session.packageName)) {
-            DiagLog.i("voice: $action -> ${session.packageName} is a native app; handing off completely")
-            return
-        }
         val reply = replyFor(action)
         val started = SystemClock.elapsedRealtime()
         DiagLog.i("voice: $action -> ${session.packageName}")
         // The cut, on its own thread: it must not wait for the key, and the key must not wait
         // for the reply. Only the words are held back, by the service's own REPLY_DELAY_MS.
         speechThread(action, shell, reply, started)
+        // For the simulator, forwardMusicVoice's explicit control broadcast drives the player;
+        // sending the media key as well would skip two tracks on "下一首". The cut and reply
+        // above still run right away.
+        if (session.packageName == QQSIM_PACKAGE && VoiceTuning.musicForward(context)) {
+            DiagLog.i("voice: $action -> simulator key skipped; forwardMusicVoice drives it")
+            return
+        }
         // The key, on this thread -- which is the poll thread, never the main one. Posting it to
         // the main thread instead is what made it late (measured +976 ms and an ANR): the binder
         // call sat behind the viewer's own drawing, and `mediaKey` starts a process.

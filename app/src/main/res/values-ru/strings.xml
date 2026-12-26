@@ -214,6 +214,8 @@
     <string name="st_voice_hint">Прерывать ассистента по распознанной команде воспроизведения или на 84 мс раньше — по распознанным словам. По словам может прерваться и фраза, которая командой не была.</string>
     <string name="st_voice_instruction">Команда</string>
     <string name="st_voice_words">Слова</string>
+    <string name="st_voice_music">Музыка в симулятор</string>
+    <string name="st_voice_music_hint">Передавать запросы песен и паузу, продолжение, следующую и предыдущую напрямую в симулятор QQ Music. Выключите, чтобы оставить музыку на обработке Сяо Ай.</string>
     <string name="st_pin_off">Выкл.</string>
     <string name="st_pin_on">Вкл.</string>
     <string name="st_pin_hint">Запрашивается перед открытием настроек телевизора и перед возвратом скрытых приложений.</string>

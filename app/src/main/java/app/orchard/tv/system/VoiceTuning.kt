@@ -73,6 +73,16 @@ object VoiceTuning {
     const val TRIGGER_WORDS = 1L
 
     /**
+     * Whether music sentences are forwarded straight to the QQMusic simulator
+     * (`com.tencent.qqmusictv`) instead of being left to the assistant's own search. Default on;
+     * setting it to 0 restores the assistant's own music point/play behaviour.
+     */
+    const val MUSIC_FORWARD = "voice_music_forward"
+
+    const val MUSIC_FORWARD_ON = 1L
+    const val MUSIC_FORWARD_OFF = 0L
+
+    /**
      * Below this the shell reader has not written the line yet at all, and above it the assistant
      * has finished saying what should have been cut off.
      */
@@ -85,6 +95,30 @@ object VoiceTuning {
         POLL_MS to 50L,
         TRIGGER to TRIGGER_INSTRUCTION,
     )
+
+    /** Whether music sentences go to the simulator; true by default. */
+    fun musicForward(context: Context?): Boolean {
+        if (context == null) return true
+        val stored = runCatching {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getLong(MUSIC_FORWARD, MUSIC_FORWARD_ON)
+        }.getOrDefault(MUSIC_FORWARD_ON)
+        return stored == MUSIC_FORWARD_ON
+    }
+
+    /** The music forwarding choice now, for the settings sheet. */
+    fun musicForward(): Boolean = musicForward(app)
+
+    /** Records the music forwarding choice, and says whether it changed. */
+    fun chooseMusicForward(enabled: Boolean): Boolean {
+        val context = app ?: return false
+        val wanted = if (enabled) MUSIC_FORWARD_ON else MUSIC_FORWARD_OFF
+        if (musicForward(context) == enabled) return false
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(MUSIC_FORWARD, wanted).apply()
+        DiagLog.i("voice tuning: $MUSIC_FORWARD = $wanted (${if (enabled) "simulator" else "assistant"})")
+        return true
+    }
 
     /**
      * The trigger to run on.

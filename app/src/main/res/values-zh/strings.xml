@@ -221,6 +221,8 @@
     <string name="st_voice_hint">在识别出播放指令时打断小爱，或者提前 84 毫秒在听到原话时就打断。按原话打断时，不是播放指令的话也可能被打断。</string>
     <string name="st_voice_instruction">指令</string>
     <string name="st_voice_words">原话</string>
+    <string name="st_voice_music">音乐交给黑胶</string>
+    <string name="st_voice_music_hint">把点歌和暂停、继续、上下一首直接转发给黑胶模拟包（com.tencent.qqmusictv）；关闭则恢复由小爱自己的点歌与控播处理。</string>
     <string name="st_pin_off">关闭</string>
     <string name="st_pin_on">开启</string>
     <string name="st_pin_hint">打开电视设置、把隐藏的 App 加回来之前，要先输入密码。</string>

@@ -214,6 +214,8 @@
     <string name="st_voice_hint">Переривати асистента за розпізнаною командою відтворення або на 84 мс раніше — за розпізнаними словами. За словами може перерватися й фраза, що не була командою.</string>
     <string name="st_voice_instruction">Команда</string>
     <string name="st_voice_words">Слова</string>
+    <string name="st_voice_music">Музика в симулятор</string>
+    <string name="st_voice_music_hint">Передавати запити пісень і паузу, продовження, наступну й попередню безпосередньо в симулятор QQ Music. Вимкніть, щоб залишити музику на обробці Сяо Ай.</string>
     <string name="st_pin_off">Вимк.</string>
     <string name="st_pin_on">Увімк.</string>
     <string name="st_pin_hint">Запитується перед відкриттям налаштувань телевізора та перед поверненням прихованих застосунків.</string>
