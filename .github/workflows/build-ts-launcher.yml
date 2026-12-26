@@ -58,6 +58,9 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME"
           ls "$ANDROID_HOME" || true
 
+      - name: Unit tests
+        run: ./gradlew --daemon --build-cache --parallel --console=plain testStandardReleaseUnitTest
+
       # build.gradle.kts reads local/signing.properties; without it the release build falls back
       # to the debug key. The signing step below replaces that signature with the fork's own.
       - name: Build APK

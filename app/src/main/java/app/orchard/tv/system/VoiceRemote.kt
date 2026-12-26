@@ -137,6 +137,23 @@ object VoiceRemote {
     /** `query=` runs to the end of the report: `..., requestid=<id>, query=下一集}`. */
     private val QUERY = Regex("query=([^,}]+)")
 
+    private const val QQSIM_PACKAGE = "com.tencent.qqmusictv"
+    private const val MEDIA_PLAY_FROM_SEARCH = "android.media.action.MEDIA_PLAY_FROM_SEARCH"
+    private const val EXTRA_QUERY = "query"
+
+    /** Control words understood by the QQMusic-simulator build (`operate` extra). */
+    private val MUSIC_PAUSE = Regex("暂停|停一下")
+    private val MUSIC_RESUME = Regex("继续播放|继续|恢复播放")
+    private val MUSIC_NEXT = Regex("下一首|切歌")
+    private val MUSIC_PREV = Regex("上一首")
+
+    /** A play/search request must contain one of these; plain pauses never reach here. */
+    private val MUSIC_SEARCH_TRIGGER =
+        Regex("播放|放一首|放歌|来一首|我想听|想听|听一下|点歌")
+    private val MUSIC_WAKE_PREFIX = Regex("^小爱同学[，,]?\\s*")
+    private val MUSIC_PLAY_PREFIX =
+        Regex("^(帮我|给我)?(播放|放一首|放歌|来一首|我想听|想听|听一下|点歌)[:：]?\\s*")
+
     private val OPT = Regex(
         "opt: (PAUSE_PLAYING|RESUME_PLAYING|NEXT_EPISODE|PREVIOUS_EPISODE|SEEK_TO_RELATIVE_POS" +
             "|SEEK_TO_POSITION|FAST_FORWARD|REWIND|STOP_PLAYING|INDEX)\\b",
@@ -342,6 +359,11 @@ object VoiceRemote {
     /** When [topPackage] was last set, to expire it when the foreground changes without a voice. */
     @Volatile
     private var topPackageAt = 0L
+
+    /** Last music sentence forwarded to the QQMusic simulator, and when; dedups repeated reports. */
+    private var lastMusicForward: Pair<String, Long>? = null
+
+    private const val MUSIC_FORWARD_WINDOW_MS = 1_000L
 
     /** A cached top package older than this is not trusted; the foreground may have moved on. */
     private const val TOP_STALE_MS = 60_000L
@@ -740,9 +762,9 @@ object VoiceRemote {
     }
 
     /**
-     * Keeps the words of the sentence just recognised. Recorded and spoken back, never acted on:
-     * the instruction is what decides what happens, and the assistant has already turned "下一期"
-     * and "下一集" into the same NEXT_EPISODE.
+     * Keeps the words of the sentence just recognised. Media keys are driven by the parsed
+     * instruction, never by these words; music sentences are additionally handed straight to the
+     * QQMusic simulator in [forwardMusicVoice] because the assistant itself fails them with 24000.
      */
     private fun rememberQuery(line: String) {
         val said = QUERY.find(line)?.groupValues?.get(1)?.trim().orEmpty()
@@ -750,6 +772,80 @@ object VoiceRemote {
         val action = pendingAction
         pendingAction = null
         DiagLog.i(if (action == null) "voice: heard \"$said\"" else "voice: $action (\"$said\")")
+        forwardMusicVoice(said)
+    }
+
+    /**
+     * Forwards music sentences straight to the QQMusic-simulator package (`com.tencent.qqmusictv`,
+     * Vinylla's `qqsim` build). Xiaoai's own `handleByAgent` swallows these with error 24000
+     * ("not hit app processor"), so waiting for it leaves the viewer with a failed card.
+     *
+     * Deliberately runs even when [isNativeApp] is true: the simulator is in [NATIVE_APPS] so the
+     * assistant is left alone by [send], and that hand-off is exactly why this path exists.
+     *
+     * - Point/play requests launch `MEDIA_PLAY_FROM_SEARCH` with only the song/keyword in `query`
+     *   (cold start works; the app shows its voice result page).
+     * - Pause/resume/prev/next go as the `com.xiaomi.mitv.player.control` broadcast with
+     *   `cause=voicecontrol` (works while the simulator process is alive).
+     */
+    private fun forwardMusicVoice(said: String) {
+        val ctx = appContext ?: return
+        val s = said.trim()
+        if (s.isEmpty()) return
+        val ctrl = musicControl(s)
+        val query = if (ctrl == null) musicSearchQuery(s) else null
+        if (ctrl == null && query == null) return
+
+        // One sentence can write more than one statistics line; never forward it twice.
+        val now = SystemClock.elapsedRealtime()
+        synchronized(this) {
+            val last = lastMusicForward
+            if (last != null && last.first == s && now - last.second < MUSIC_FORWARD_WINDOW_MS) {
+                return
+            }
+            lastMusicForward = s to now
+        }
+
+        if (ctrl != null) {
+            val i = Intent(WAKE_ACTION)
+                .setPackage(QQSIM_PACKAGE)
+                .putExtra("operate", ctrl)
+                .putExtra("cause", "voicecontrol")
+            DiagLog.i("voice: forward control $ctrl (\"$s\")")
+            runCatching { ctx.sendBroadcast(i) }
+                .onFailure { DiagLog.i("voice: control forward fail (${it.javaClass.simpleName})") }
+            return
+        }
+
+        val i = Intent(MEDIA_PLAY_FROM_SEARCH)
+            .setPackage(QQSIM_PACKAGE)
+            .putExtra(EXTRA_QUERY, query)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        DiagLog.i("voice: forward search \"$query\" (from \"$s\")")
+        runCatching { ctx.startActivity(i) }
+            .onFailure { DiagLog.i("voice: search forward fail (${it.javaClass.simpleName})") }
+    }
+
+    /** Playback control verb for the simulator, or null when this is not a control sentence. */
+    internal fun musicControl(said: String): String? = when {
+        MUSIC_PAUSE.containsMatchIn(said) -> "pause"
+        MUSIC_RESUME.containsMatchIn(said) -> "resume"
+        MUSIC_NEXT.containsMatchIn(said) -> "next"
+        MUSIC_PREV.containsMatchIn(said) -> "prev"
+        else -> null
+    }
+
+    /**
+     * Song or keyword for `MEDIA_PLAY_FROM_SEARCH`, stripped of wake word and play prefix, or
+     * null when the sentence is not a play/search request. Checked only after [musicControl]
+     * returns null so "继续播放" is never turned into a search for an empty string.
+     */
+    internal fun musicSearchQuery(said: String): String? {
+        if (!MUSIC_SEARCH_TRIGGER.containsMatchIn(said)) return null
+        val q = said.replace(MUSIC_WAKE_PREFIX, "")
+            .replace(MUSIC_PLAY_PREFIX, "")
+            .trim()
+        return q.ifEmpty { null }
     }
 
     /**
